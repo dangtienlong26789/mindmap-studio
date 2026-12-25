@@ -106,6 +106,9 @@ function focusOn(id = primary()) {
   stopEdit(); closeNote(); if (!S.focus) panels = ['noinfo', 'noside'].filter(c => !body.classList.contains(c)); S.focus = id; S.sel = [id]; body.classList.add('noinfo', 'noside'); draw(false); home();
 }
 let panels = [];
+const phone = () => innerWidth <= 600;
+/** Nhớ bảng nào đang mở trên máy này. Màn hình hẹp luôn bắt đầu bằng sơ đồ. */
+function keepPanels() { if (innerWidth <= 900 || S.focus) return; S.prefs.panels = ['noside', 'noinfo'].filter(c => body.classList.contains(c)); savePrefs(); }
 function unfocus() { const f = S.focus; if (!f) return; S.focus = null; S.sel = [f]; body.classList.remove(...panels); panels = []; draw(false); show(f, true); }
 const twoSide = () => S.prefs.both || !!S.focus;
 const viewRoot = () => (S.focus && node(S.focus)) || root();
@@ -198,7 +201,8 @@ function home() {
 }
 function show(id, center = false) {
   const p = S.pos.get(id); if (!p) return; const b = $('#board').getBoundingClientRect(), { x, y, k } = S.view, l = p.x * k + x, t = p.y * k + y, w = p.w * k, h = p.h * k;
-  if (center) { S.view.x = b.width / 2 - (p.x + p.w / 2) * k; S.view.y = b.height / 2 - (p.y + p.h / 2) * k; }
+  const up = phone() && !body.classList.contains('noinfo') ? .22 : .5;   // điện thoại: bảng chi tiết che nửa dưới
+  if (center) { S.view.x = b.width / 2 - (p.x + p.w / 2) * k; S.view.y = b.height * up - (p.y + p.h / 2) * k; }
   else { S.view.x += l < 20 ? 20 - l : l + w > b.width - 24 ? b.width - 24 - l - w : 0; S.view.y += t < 20 ? 20 - t : t + h > b.height - 24 ? b.height - 24 - t - h : 0; }
   apply();
 }
@@ -554,9 +558,10 @@ function drawInfo() {
   const s = C.splitNotes(n.notes), e = at(n.id), r = S.prog[n.id], A = n.attachments || [], day = C.today();
   if (S.sel.length > 1) { box.innerHTML = `<h2>Đang chọn ${S.sel.length} nhánh</h2><h3>Màu</h3>${sw(n)}<div class="row" style="margin-top:16px"><button class="bad" data-act="del">Xóa các nhánh</button></div>`; return; }
   box.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><p class="sm dim" style="margin:0 0 4px">${esc(e.path.slice(0, -1).join(' › ') || (e.parent ? root().title : 'Chủ đề gốc'))}</p><h2>${esc(n.title)}</h2></div><button class="ic" data-act="info" aria-label="Đóng chi tiết">✕</button></div>
-   <h3><label for="nt">Ghi chú</label></h3><textarea id="nt" ${S.prefs.lock ? 'readonly' : ''} rows="6" placeholder="Giải thích, cơ chế, ngưỡng, điểm dễ nhầm…">${esc(s.body)}</textarea>
+   <h3 class="${s.body ? '' : 'nob'}"><label for="nt">Ghi chú</label></h3><textarea id="nt" class="${s.body ? '' : 'nob'}" ${S.prefs.lock ? 'readonly' : ''} rows="6" placeholder="Giải thích, cơ chế, ngưỡng, điểm dễ nhầm…">${esc(s.body)}</textarea>
+   ${n.children.length || e.parent ? `<div class="kids">${n.children.length ? '<h3>Các ý con</h3>' : ''}${n.children.map(k => { const b = C.splitNotes(k.notes).body; return `<button data-act="kid" data-id="${esc(k.id)}"><b>${esc(k.title)}</b>${b ? `<span>${esc(b)}</span>` : ''}</button>`; }).join('')}${e.parent ? `<button class="g" data-act="kid" data-id="${esc(e.parent.id)}">↑ ${esc(e.parent.title)}</button>` : ''}</div>` : ''}
    ${s.qa.map(q => `<h3>Câu hỏi tự kiểm tra</h3><details><summary>${esc(q.q)}</summary><p style="white-space:pre-wrap">${esc(q.a)}</p></details>`).join('')}
-   ${s.cases.length ? `<p class="sm dim">${s.cases.length} tình huống lâm sàng</p>` : ''}<div class="row ed" style="margin-top:9px"><button data-act="editquiz">+ Câu hỏi, tình huống</button><button data-act="reladd">⇄ Nối nhánh</button></div>
+   ${s.cases.length ? `<p class="sm dim">${s.cases.length} tình huống lâm sàng</p>` : ''}<div class="row ed" style="margin-top:9px"><button data-act="editquiz">+ Câu hỏi</button><button data-act="reladd">⇄ Nối nhánh</button></div>
    <h3>Tài liệu và ảnh</h3>${A.map(a => { const d = S.blobs.get(a.id), u = C.safeUrl(a.url || a.webViewLink); return `<div class="att">${a.kind === 'image' && d ? `<img src="${esc(d)}" alt="" data-act="zoomimg" data-id="${a.id}">` : ''}${C.videoOf(a) ? `<button class="lk" data-act="playvideo" data-id="${esc(a.id)}">▶ ${esc(a.name)}</button>` : u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>`}<button class="more" data-act="attmenu" data-id="${a.id}" aria-label="Tùy chọn tệp">⋯</button></div>${a.kind === 'audio' ? audioRow(a) : ''}${a.kind === 'image' && d ? `<div class="aud${hasMask(a) ? '' : ' ed'}"><button data-act="${hasMask(a) ? 'zoomimg' : 'maskedit'}" data-id="${esc(a.id)}">▧ ${hasMask(a) ? `Tự gọi tên ${C.masksOf(a).length} nhãn` : 'Che nhãn để ôn'}</button></div>` : ''}`; }).join('')}
    <div class="row ed" style="margin-top:9px"><button data-act="rec">● Ghi âm</button><button data-act="audio">+ Tệp audio</button><button data-act="img">+ Ảnh</button><button data-act="video">+ Video</button><button data-act="link">+ Liên kết</button></div>
    <h3>Mức nhớ</h3><p class="row" style="margin:0">${lvb(r?.lv)} <span>${LV[r?.lv || 0]}${r?.due ? ` · ôn ${r.due <= day ? 'hôm nay' : r.due.split('-').reverse().slice(0, 2).join('/')}` : ''}</span></p>${r?.miss ? `<p class="sm dim" style="margin:4px 0">Đã quên ${r.miss} lần</p>` : ''}
@@ -751,7 +756,7 @@ function search() {
   $('#sf').innerHTML = [...FIX.filter(([k]) => used.has(k)).map(([k, t]) => [k, t, t]), ...stks.map(k => [k, stk(k), ST.nameOf(k)])].map(([k, h, t]) => `<button data-t="${esc(k)}" aria-pressed="false" title="${esc(t)}" aria-label="${esc(t)}, ${used.get(k)} nhánh">${h}<small>${used.get(k)}</small></button>`).join('') + (stks.length ? '' : '<span class="sm dim">Nhánh nào được gắn sticker thì sticker đó hiện ở đây để lọc.</span>');
   const run = () => {
     const w = C.fold(q.value).split(' ').filter(Boolean), max = on.size ? 200 : 40; if (!w.length && !on.size) { $('#sr').innerHTML = ''; $('#sn').hidden = true; return; }
-    const all = items.filter(x => [...on].every(k => x.tags.has(k))).map(x => ({ x, s: w.every(k => x.t.includes(k)) ? 3 : w.every(k => (x.t + ' ' + x.b + ' ' + x.k).includes(k)) ? 1 : 0 })).filter(o => o.s).sort((a, b) => b.s - a.s || (b.x.r.id === S.cur) - (a.x.r.id === S.cur)), f = all.slice(0, max);
+    const all = items.filter(x => [...on].every(k => x.tags.has(k))).map(x => ({ x, s: w.every(k => x.t.includes(k)) ? w.length && x.t.startsWith(w.join(' ')) ? 4 : 3 : w.every(k => (x.t + ' ' + x.b + ' ' + x.k).includes(k)) ? 1 : 0 })).filter(o => o.s).sort((a, b) => b.s - a.s || (b.x.r.id === S.cur) - (a.x.r.id === S.cur)), f = all.slice(0, max);
     $('#sn').hidden = !all.length; $('#sn').textContent = `${all.length} nhánh${all.length > max ? `, đang hiện ${max} nhánh đầu` : ''}`;
     $('#sr').innerHTML = f.map((o, j) => `<button class="res ${j === i ? 'on' : ''}" data-act="goto" data-m="${o.x.r.id}" data-id="${o.x.n.id}">${o.x.n.icons?.length ? `<span class="rk">${o.x.n.icons.map(stk).join('')}</span>` : ''}<b>${o.x.n.task ? (o.x.n.task === 'done' ? '☑ ' : '☐ ') : ''}${esc(o.x.n.title)}</b><br><span class="sm dim">${esc([o.x.r.data.root.title, ...o.x.path.slice(0, -1)].join(' › '))}${o.x.body ? '<br>' + esc(o.x.body.slice(0, 110)) : ''}</span></button>`).join('') || '<p class="dim">Không tìm thấy</p>'; $('.res.on')?.scrollIntoView({ block: 'nearest' });
   };
@@ -839,7 +844,7 @@ function driveBox() {
 /* ---------- Lệnh ---------- */
 const here = e => { const r = e.target.closest('button').getBoundingClientRect(); return [r.left, r.bottom + 4]; };
 const A = {
-  side: () => body.classList.toggle('noside'), info: () => { body.classList.toggle('noinfo'); draw(); }, mode: (e, b) => { if (b.dataset.v === 'study') { S.scope = {}; if (!st?.list[st.i]) st = null; } setMode(b.dataset.v); }, close, search,
+  side: () => { body.classList.toggle('noside'); keepPanels(); }, info: () => { body.classList.toggle('noinfo'); keepPanels(); draw(); }, mode: (e, b) => { if (b.dataset.v === 'study') { S.scope = {}; if (!st?.list[st.i]) st = null; } setMode(b.dataset.v); }, close, search,
   sync: () => { if (!S.prefs.root || !S.prefs.clientId) driveBox(); else if (!G.connected()) connect(); else sync(true); }, syncnow: () => { close(); sync(true); }, connect, copyorigin: () => copy(location.origin, 'Đã chép địa chỉ'),
   pickroot: async () => { const d = $('#dlg'); d.close(); try { const f = await G.pickFolder(S.prefs.clientId); if (f) { if (S.prefs.root && S.prefs.root.id !== f.id) { for (const r of S.maps.values()) { r.driveId = r.md5 = r.cayId = r.base = undefined; r.dirty = true; } S.folders.forEach(x => { x.driveId = undefined; }); await saveFolders(); } S.prefs.root = f; savePrefs(); sync(true); } } catch (e) { toast('Không mở được bảng chọn: ' + e.message); } },
   mkroot: async () => { try { const f = await G.mkdir('MindMap Studio'); S.prefs.root = { id: f.id, name: f.name }; savePrefs(); close(); sync(true); } catch (e) { toast(e.message); } },
@@ -867,7 +872,7 @@ const A = {
   maskall: (e, b) => { const l = [...document.querySelectorAll('#dlg .mk')], on = l.some(x => !x.classList.contains('on')); l.forEach(x => x.classList.toggle('on', on)); b.textContent = on ? 'Che lại' : 'Mở hết'; },
   openmask: (e, b) => { const l = node(b.closest('.n').dataset.id).attachments.filter(hasMask); if (l.length === 1) lightbox(l[0].id); else menu(...here(e), l.map(a => [a.name, () => lightbox(a.id)])); }, attmenu: (e, b) => attMenu(b.dataset.id, ...here(e)),
   link: () => addLink(),
-  studybranch: () => study({ map: S.cur, branch: primary() }), studymap: (e, b) => study({ map: b.dataset.id }), start: () => start(), startx: () => start(true), reveal: () => { st.open = true; drawStudy(); }, grade: (e, b) => gradeCard(+b.dataset.v), endstudy: () => { st = null; drawStudy(); }, goto: (e, b) => { close(); goTo(b.dataset.m, b.dataset.id); },
+  studybranch: () => study({ map: S.cur, branch: primary() }), studymap: (e, b) => study({ map: b.dataset.id }), start: () => start(), startx: () => start(true), reveal: () => { st.open = true; drawStudy(); }, grade: (e, b) => gradeCard(+b.dataset.v), endstudy: () => { st = null; drawStudy(); }, goto: (e, b) => { close(); if (phone()) body.classList.remove('noinfo'); goTo(b.dataset.m, b.dataset.id); }, kid: (e, b) => { S.back = null; goTo(S.cur, b.dataset.id); $('#info').scrollTop = 0; },
   copyresult: () => copy(resultText(st.log.map(l => l.c), 'Kết quả ôn tập'), 'Đã chép kết quả. Dán cho Claude.'), copyweak: () => copy(resultText(weakCards(cardsAll()).slice(0, 30), 'Các ý còn yếu'), 'Đã chép các ý yếu. Dán cho Claude.'),
 };
 function keys() { dialog('Phím tắt', `<div class="keys">${[['Tab', 'Thêm nhánh con'], ['Enter', 'Thêm nhánh cùng cấp'], ['Gõ chữ', 'Thay tên nhánh đang chọn'], ['F2 / bấm đúp', 'Sửa tên'], ['F4', 'Viết ghi chú'], ['Phím cách', 'Thu hoặc mở nhánh'], ['Mũi tên', 'Di chuyển giữa các nhánh'], ['Alt + ↑ ↓', 'Đổi thứ tự nhánh'], ['Shift + bấm', 'Chọn nhiều nhánh'], ['⌘Z / ⌘⇧Z', 'Hoàn tác / làm lại'], ['⌘C ⌘X ⌘V', 'Sao chép, cắt, dán nhánh hoặc ảnh'], ['⌘K', 'Tìm trong toàn bộ kiến thức'], ['⌘0', 'Vừa màn hình'], ['Khi ôn', 'Phím cách mở đáp án, 1–4 để chấm']].map(([a, b]) => `<kbd>${a}</kbd><span>${b}</span>`).join('')}</div>`); }
@@ -879,10 +884,10 @@ addEventListener('online', () => { setSync(); soon(1000); }); addEventListener('
 const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { if (R?.rec) await finishRec(); await flush(); clearTimeout(syncT); S.prefs.auto = false; busy = true; body.innerHTML = '<div class="empty"><h2>MindMap Studio đang mở ở thẻ khác</h2><p>Dữ liệu ở thẻ này đã được lưu.</p><button class="p" onclick="location.reload()">Dùng ở thẻ này</button></div>'; };
 
 (async function boot() {
-  if (innerWidth <= 1080) body.classList.add('noinfo'); if (innerWidth <= 900) body.classList.add('noside');
+  if (innerWidth <= 1200) body.classList.add('noinfo'); if (innerWidth <= 900) body.classList.add('noside');
   try {
     ch.postMessage('mở'); await new Promise(r => setTimeout(r, 120)); await DB.openStore(); const [p, f, c, maps, bl, pr, pd] = await Promise.all([DB.get('prefs'), DB.get('folders'), DB.get('cur'), DB.allMaps(), DB.allBlobs(), DB.get('prog'), DB.get('progDirty')]); host.files = await DB.get('files') || {};
-    Object.assign(S.prefs, p); S.folders = f || []; S.blobs = bl; S.prog = pr || {}; host.progressDirty = pd || 0; maps.forEach(m => S.maps.set(m.id, m)); S.cur = S.maps.get(c) && !S.maps.get(c).deleted ? c : live()[0]?.id || null;
+    Object.assign(S.prefs, p); if (!p && phone()) S.prefs.lock = true; if (innerWidth > 900 && S.prefs.panels) { body.classList.remove('noside', 'noinfo'); body.classList.add(...S.prefs.panels.filter(c => c === 'noside' || c === 'noinfo')); } S.folders = f || []; S.blobs = bl; S.prog = pr || {}; host.progressDirty = pd || 0; maps.forEach(m => S.maps.set(m.id, m)); S.cur = S.maps.get(c) && !S.maps.get(c).deleted ? c : live()[0]?.id || null;
   } catch (e) { toast('Trình duyệt không cho lưu dữ liệu (có thể do chế độ ẩn danh): ' + e.message, '', null, 15000); }
   body.classList.toggle('locked', !!S.prefs.lock); setMode('map'); drawSide(); if (S.cur) { openMap(S.cur); const r = rec(), last = (await DB.snaps(r.id)).at(-1); if (!last || C.today(new Date(last.at)) !== C.today()) DB.snapshot(r.id, r.data, 'Khi mở trong ngày'); } else body.classList.remove('noside'); setSync();
   recoverDraft().catch(() => {}); checkNew();
