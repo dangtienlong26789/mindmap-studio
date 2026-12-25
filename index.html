@@ -8,9 +8,9 @@
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f5c5e">
 <script>document.documentElement.dataset.theme=localStorage.getItem('mm-theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark')</script>
-<meta name="version" content="00ca1197">
-<link rel="stylesheet" href="app.css?v=00ca1197">
-<script type="importmap">{"imports":{"./core.js":"./core.js?v=00ca1197","./stickers.js":"./stickers.js?v=00ca1197","./store.js":"./store.js?v=00ca1197","./drive.js":"./drive.js?v=00ca1197"}}</script>
+<meta name="version" content="af4a2dff">
+<link rel="stylesheet" href="app.css?v=af4a2dff">
+<script type="importmap">{"imports":{"./core.js":"./core.js?v=af4a2dff","./stickers.js":"./stickers.js?v=af4a2dff","./store.js":"./store.js?v=af4a2dff","./drive.js":"./drive.js?v=af4a2dff"}}</script>
 </head>
 <body>
 <header id="top">
@@ -29,7 +29,7 @@
     <section id="mapView">
       <div id="bar" role="toolbar" aria-label="Công cụ sơ đồ"></div>
       <div id="crumb"></div>
-      <div id="board" tabindex="0" aria-label="Sơ đồ tư duy"><div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div><div id="drop"></div></div>
+      <div id="board" tabindex="0" aria-label="Sơ đồ tư duy"><div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div><svg id="rels" aria-hidden="true"></svg></div><div id="drop"></div></div>
       <div id="zoom"><button data-act="zoom" data-v="-1" aria-label="Thu nhỏ">−</button><button data-act="zoom" data-v="0" id="zv" title="Về 100%">100%</button><button data-act="zoom" data-v="1" aria-label="Phóng to">+</button><button data-act="fit" title="Vừa màn hình">Vừa</button></div>
     </section>
     <section id="study" hidden></section>
@@ -44,6 +44,6 @@
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" hidden>
-<script type="module" src="app.js?v=00ca1197"></script>
+<script type="module" src="app.js?v=af4a2dff"></script>
 </body>
 </html>

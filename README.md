@@ -22,6 +22,8 @@ Trước khi đẩy bản mới lên: `node tests/version.mjs` (gắn số hiệ
 
 ## Khối nhập
 Ngoài `KID:` và `Nguồn: [nhãn](url)`, ghi chú nhận thêm cặp `> Hỏi: …` và `> Đáp: …` để làm thẻ ôn.
+- Tình huống trên một dòng: `> Ca: … | Hỏi: … | Đáp: … | Thêm: … | Hỏi: … | Đáp: …`
+- Đường nối: `> Nối: gây ra → <KID, mã nhánh hoặc tên nhánh>`, đích có thể ở sơ đồ khác. Lưu ở `links` của nhánh nguồn.
 
 ## Kiểm thử
 ```

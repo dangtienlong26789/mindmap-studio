@@ -133,3 +133,15 @@ test('sticker và việc: gộp hai máy, dọn mục hỏng, bản cho Claude �
   assert.equal(C.sameContent(l, b), false); const light = C.lightMap(m), x = find(light, 'a1').node; assert.ok(x.stickers.includes('Tử cung') && !x.icons);
   const bad = M(); bad.root.icons = [':p1', ':p2', 5, 'x'.repeat(40), '💊', '💊']; bad.root.task = 'x'; const ok = C.normalizeMap(bad).root; assert.deepEqual(ok.icons, [':p1', '💊']); assert.equal(ok.task, undefined);
 });
+
+test('tình huống và đường nối: nhập, dán lại, gộp, nối sang sơ đồ khác', () => {
+  const other = M(); other.id = 'k'; find(other, 'a1').node.notes = 'KID: K-9';
+  const txt = block('a', ['Cơ chế'], '- Oxy dao động\n  > KID: T-1\n  > Ca: Thai 30 tuần | Hỏi: Vì sao? | Đáp: A | Thêm: HA 170 | Hỏi: Làm gì? | Đáp: B\n  > Nối: gây ra → b\n  > Nối: so sánh với -> K-9\n  > Nối: x → không có'), p = C.parseCapture(txt), r = C.applyCapture(M(), p, { others: [other] });
+  const n = find(r.next, 'a1').node, s = C.splitNotes(n.notes); assert.equal(s.body, 'Co mạch'); assert.deepEqual(s.cases[0].steps.map(x => [x.fact, x.q, x.a]), [['Thai 30 tuần', 'Vì sao?', 'A'], ['HA 170', 'Làm gì?', 'B']]);
+  assert.deepEqual(n.links.map(l => [l.text, l.to, l.map]), [['gây ra', 'b', undefined], ['so sánh với', 'a1', 'k']]); assert.equal(r.report[0].warn.length, 1); assert.equal(C.applyCapture(r.next, p, { others: [other] }).changes.length, 0);
+  assert.equal(C.incoming([r.next, other]).get('m/b')[0].id, 'a1'); assert.equal(C.incoming([r.next, other]).get('k/a1')[0].text, 'so sánh với');
+  assert.equal(C.setQuiz(n.notes, C.quizText(n.notes)).notes, n.notes); assert.equal(C.setQuiz('KID: Q', 'Ca: thiếu câu').bad.length, 1); assert.equal(C.setQuiz('x\nKID: Q', 'Hỏi: a\nĐáp: b\n\nCa: c\nHỏi: d\nĐáp: e').notes, 'x\nKID: Q\nHỏi: a\nĐáp: b\nCa: c | Hỏi: d | Đáp: e');
+  const cards = C.cardsOf(r.next).filter(c => c.type === 'case'); assert.equal(cards[0].id, 'a1#ca'); assert.equal(C.sameContent(r.next, M()), false);
+  const l = structuredClone(r.next), q = structuredClone(r.next); find(l, 'a1').node.links.shift(); find(q, 'a1').node.links[1].text = 'khác'; find(q, 'a2').node.links = [{ id: 'z', to: 'b', text: '' }]; const m = C.mergeMaps(r.next, l, q).map ?? C.mergeMaps(r.next, l, q);
+  assert.deepEqual(find(m, 'a1').node.links.map(x => x.text), ['khác']); assert.equal(find(m, 'a2').node.links.length, 1);
+});
