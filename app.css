@@ -53,7 +53,7 @@ body.noside #side,body.noinfo #info,body:not([data-mode=map]) #info{display:none
 #bar{display:flex;gap:4px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto;scrollbar-width:none;flex:none}
 #bar button{display:flex;gap:7px;align-items:center;white-space:nowrap;background:none;border-color:transparent;flex:none;padding:6px 10px}
 #bar button:hover{background:var(--raise)}#bar button.p{background:var(--teal)}#bar button.on{background:var(--soft);border-color:var(--teal)}
-#bar{container-type:inline-size}@container(max-width:1020px){#bar .lb0:not(.keep){display:none}}
+#bar{container-type:inline-size}@container(max-width:770px){#bar button{padding:6px 8px}#bar button:not([data-act=capture]) .lb0{display:none}}@container(max-width:480px){#bar .lb0{display:none}#bar .sep{display:none}#bar button{padding:6px;gap:0}#bar [data-act=redo]{display:none}}
 #bar span.sep{width:1px;background:var(--line);margin:5px 4px;flex:none}
 #crumb{position:absolute;top:62px;left:12px;z-index:5;display:flex;gap:6px;max-width:calc(100% - 24px)}
 #crumb button{background:var(--panel);font-size:13px;box-shadow:var(--shadow)}
@@ -132,13 +132,13 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .res{width:100%;text-align:left;border:0;background:none;display:block;padding:8px}.res:hover,.res.on{background:var(--soft)}
 .empty{text-align:center;padding:40px 16px;color:var(--dim)}
 .lb img{max-width:100%;max-height:80dvh;margin:auto;display:block;background:#fff}
-@media(max-width:1080px){#info{position:absolute;right:0;top:0;bottom:0;z-index:12;box-shadow:var(--shadow)}}
+@media(max-width:1080px){#info{position:absolute;right:0;top:53px;bottom:0;z-index:12;box-shadow:var(--shadow)}}
 @media(max-width:900px){#side{position:absolute;inset:0 auto 0 0;z-index:15;width:min(310px,86vw);box-shadow:var(--shadow)}#sync span{display:none}#sync{border:0;padding:8px}#tabs button{padding:4px 9px;font-size:14px}}
 @media(max-width:600px){
  #top{gap:2px;padding-inline:6px;flex-wrap:wrap}#title{order:0}#tabs{order:9;width:100%}#tabs button{flex:1}
  #info{left:0;right:0;top:auto;width:auto;max-height:52%;border:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0}
  input:not([type=checkbox]):not([type=radio]),textarea,select{font-size:16px}
- .two{grid-template-columns:1fr}.gr{grid-template-columns:1fr 1fr}.card{padding:18px}#bar button span.lb0{display:none}.days{gap:3px}}
+ .two{grid-template-columns:1fr}.gr{grid-template-columns:1fr 1fr}.card{padding:18px}#bar{padding:6px;gap:2px;justify-content:space-between}.days{gap:3px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* ghi âm */
 #rec{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:55;display:flex;align-items:center;gap:9px;width:min(560px,calc(100vw - 20px));background:var(--panel);border:1px solid var(--bad);border-radius:15px;padding:10px 12px;box-shadow:var(--shadow)}
@@ -166,3 +166,4 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .mk{position:absolute;min-width:0;min-height:0;padding:0;border:1.5px solid #7a4a00;border-radius:4px;background:#ffb454;color:#1b1206;font-size:13px;font-weight:700;display:grid;place-items:center;line-height:1;overflow:hidden}
 .mk.on{background:none;border:2px dashed #e08a12;color:transparent}
 .med .occ{touch-action:none;cursor:crosshair}.med .mk{background:#ffb454d9;cursor:move}.med .mk.sel{outline:3px solid #2f9bff;outline-offset:1px}
+.cp .df{position:sticky;bottom:0;background:var(--panel);padding:10px 0;z-index:2}.cp .pv{max-height:46dvh;overflow:auto}
