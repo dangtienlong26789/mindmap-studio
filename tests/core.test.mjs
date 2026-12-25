@@ -104,3 +104,12 @@ test('số hiệu phiên bản khớp với nội dung (chạy node tests/versio
   const { stamp } = await import('./version.mjs'), { readFileSync } = await import('node:fs'), h = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), v = stamp();
   assert.ok(h.includes(`name="version" content="${v}"`)); for (const f of ['app.css', 'app.js', 'core.js', 'drive.js', 'store.js']) assert.ok(h.includes(`${f}?v=${v}"`), f);
 });
+
+test('nhận link video', () => {
+  const v = (url, video) => C.videoOf({ kind: 'link', url, video }), id = 'dQw4w9WgXcQ';
+  for (const u of [`https://youtu.be/${id}?si=abc`, `https://www.youtube.com/watch?v=${id}&list=x`, `https://m.youtube.com/watch?v=${id}`, `https://youtube.com/shorts/${id}?feature=share`, `https://www.youtube.com/live/${id}`]) assert.ok(v(u).src.startsWith(`https://www.youtube-nocookie.com/embed/${id}?`), u);
+  assert.match(v(`https://youtu.be/${id}?t=1m30s`).src, /start=90$/); assert.match(v(`https://youtu.be/${id}?t=75`).src, /start=75$/); assert.ok(v(`https://youtube.com/shorts/${id}`).tall);
+  const d = 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing'; assert.equal(v(d), null); assert.equal(v(d, true).src, 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview');
+  assert.equal(v('https://docs.google.com/document/d/abc/edit'), null); assert.equal(v('javascript:alert(1)', true), null); assert.equal(v('https://www.youtube.com/@kenh'), null); assert.equal(v('https://a.vn/x', true).type, 'open'); assert.equal(v('https://a.vn/x.mp4').type, 'file');
+  assert.equal(C.findUrl(`Xem hay lắm https://youtu.be/${id}\nnhé`), `https://youtu.be/${id}`); assert.equal(C.findUrl(`youtu.be/${id}`), `https://youtu.be/${id}`); assert.equal(C.findUrl('siêu âm thai'), '');
+});

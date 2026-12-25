@@ -2,6 +2,25 @@
 export const uid = () => crypto.randomUUID();
 export const key = t => String(t ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
 export const fold = t => key(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+/** Lấy địa chỉ web trong đoạn vừa dán, kể cả khi kèm chữ hoặc thiếu https:// */
+export const findUrl = t => { const s = String(t || '').trim(), m = s.match(/https?:\/\/[^\s<>"]+/i); if (m) return m[0]; return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(s) ? 'https://' + s : ''; };
+/** Cách phát một liên kết video ngay trong trang; null nếu không phải video. a.video: người dùng đánh dấu là video. */
+export function videoOf(a) {
+  if (a?.kind !== 'link' || !safeUrl(a.url)) return null; let u; try { u = new URL(a.url); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, ''), p = u.pathname.split('/').filter(Boolean), q = u.searchParams;
+  if (host === 'youtu.be' || host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    const id = host === 'youtu.be' ? p[0] : p[0] === 'watch' ? q.get('v') : ['shorts', 'live', 'embed'].includes(p[0]) ? p[1] : '';
+    if (/^[\w-]{11}$/.test(id || '')) {
+      const t = (q.get('t') || q.get('start') || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/), at = t ? (+t[1] || 0) * 3600 + (+t[2] || 0) * 60 + (+t[3] || 0) : 0;
+      return { site: 'YouTube', type: 'frame', src: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0${at ? '&start=' + at : ''}`, tall: p[0] === 'shorts' };
+    }
+  }
+  if (host === 'vimeo.com' && /^\d+$/.test(p[0] || '')) return { site: 'Vimeo', type: 'frame', src: `https://player.vimeo.com/video/${p[0]}?autoplay=1&playsinline=1${/^\w+$/.test(p[1] || '') ? '&h=' + p[1] : ''}` };
+  if (/\.(mp4|m4v|webm|mov)$/i.test(u.pathname)) return { site: 'trang gốc', type: 'file', src: a.url };
+  if (!a.video) return null;
+  if (host === 'drive.google.com') { const i = p.indexOf('d'), id = i >= 0 && p[i - 1] === 'file' ? p[i + 1] : ['open', 'uc'].includes(p[0]) ? q.get('id') : '', rk = q.get('resourcekey'); if (/^[\w-]{10,}$/.test(id || '')) return { site: 'Google Drive', type: 'frame', src: `https://drive.google.com/file/d/${id}/preview${rk ? '?resourcekey=' + encodeURIComponent(rk) : ''}` }; }
+  return { site: 'trang gốc', type: 'open', src: a.url };
+}
 export const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '';
 export const newNode = (title = '', notes = '') =>
   ({ id: uid(), title, notes, color: null, collapsed: false, x: 0, y: 0, children: [] });
@@ -317,7 +336,7 @@ export function mergeMaps(base, local, remote) {
 }
 /** So nội dung, bỏ qua trạng thái thu/mở. */
 export function sameContent(a, b) {
-  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null])])); return JSON.stringify(r); };
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : [])])])); return JSON.stringify(r); };
   return s(a) === s(b);
 }
 
