@@ -9,6 +9,7 @@ Trước khi đẩy bản mới lên: `node tests/version.mjs` (gắn số hiệ
 ## Các phần
 - `core.js`: đọc Markdown và khối `MINDMAP_UPDATE_V1`, bố cục, gộp ba chiều, lịch ôn L0–L5
 - `drive.js`: đồng bộ Google Drive, quyền `drive.file`
+- `stickers.js`: bộ sticker; mỗi nhánh lưu `icons` (mã sticker) và `task` (`todo`, `done`)
 - `store.js`: lưu trong IndexedDB
 - `app.js`, `app.css`, `index.html`: giao diện
 - `sw.js`: mở được khi mất mạng

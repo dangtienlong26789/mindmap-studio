@@ -53,7 +53,7 @@ body.noside #side,body.noinfo #info,body:not([data-mode=map]) #info{display:none
 #bar{display:flex;gap:4px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto;scrollbar-width:none;flex:none}
 #bar button{display:flex;gap:7px;align-items:center;white-space:nowrap;background:none;border-color:transparent;flex:none;padding:6px 10px}
 #bar button:hover{background:var(--raise)}#bar button.p{background:var(--teal)}#bar button.on{background:var(--soft);border-color:var(--teal)}
-#bar{container-type:inline-size}@container(max-width:960px){#bar button{padding:6px 8px;gap:5px}#bar [data-act=capture] .lb0,#bar [data-act=child] .lb0{display:none}}@container(max-width:760px){#bar .lb0{display:none}}@container(max-width:480px){#bar .lb0{display:none}#bar .sep{display:none}#bar button{padding:6px;gap:0}body:not(.locked) #bar [data-act=redo],body:not(.locked) #bar [data-act=sib]{display:none}}
+#bar{container-type:inline-size}@container(max-width:1040px){#bar button{padding:6px 8px;gap:5px}#bar [data-act=capture] .lb0,#bar [data-act=child] .lb0{display:none}}@container(max-width:860px){#bar .lb0{display:none}}@container(max-width:680px){#bar button{padding:6px}#bar .sep{margin:0 1px}#bar button+button{margin-left:-3px}}@container(max-width:480px){#bar button+button{margin-left:0}#bar .lb0{display:none}#bar .sep{display:none}#bar button{padding:6px;gap:0}body:not(.locked) #bar [data-act=redo],body:not(.locked) #bar [data-act=sib],#bar [data-act=sticker]{display:none}}
 #bar span.sep{width:1px;background:var(--line);margin:5px 4px;flex:none}
 #crumb{position:absolute;top:62px;left:12px;z-index:5;display:flex;gap:6px;max-width:calc(100% - 24px)}
 #crumb button{background:var(--panel);font-size:13px;box-shadow:var(--shadow)}
@@ -170,3 +170,16 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .locked .ed{display:none}.nf{flex-wrap:nowrap;margin-top:6px}.nf button{display:flex;align-items:center;gap:5px;color:var(--bad);min-height:34px;padding:0 8px}.nf svg{width:17px;height:17px}
 #bar button[data-act=unfocus]{background:var(--soft)}
 .n.hub{border-width:2.5px;border-radius:15px}.n.hub .t{font-size:19px;font-weight:700}
+.n .tl{display:flex;align-items:flex-start;gap:7px}.n .tl .t{flex:1 1 auto;min-width:18px}.n .tl.ok .t{text-decoration:line-through;opacity:.62}
+.ik{display:flex;flex-wrap:wrap;gap:3px;max-width:88px;flex:none}.n.d0 .ik{max-width:none}
+.st{display:inline-block;width:22px;height:22px;font-size:18px;line-height:22px;text-align:center;font-weight:400;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+.n img.st{width:22px;height:22px;background:none;border-radius:0;margin:0}
+.n .tk{position:relative;width:20px;height:20px;min-height:0;padding:0;flex:none;margin-top:1px;border:2px solid var(--dim);border-radius:6px;background:transparent}.n .tk::after{content:"";position:absolute;inset:-11px}
+.n.d0 .tk{border-color:#fff}.n .tk[aria-checked=true]{background:#2f9e5b;border-color:#2f9e5b}.n .tk[aria-checked=true]::before{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #fff;border-width:0 2.6px 2.6px 0;transform:rotate(43deg)}
+.tp{white-space:nowrap}.tp.ok{color:#2f9e5b;font-weight:700}
+#stk{position:fixed;z-index:44;right:12px;top:118px;bottom:74px;width:344px;display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow);padding:10px 12px}#stk[hidden]{display:none}
+#stk .sa{flex-wrap:nowrap}#stk .sa button{flex:1;padding:6px 8px}#stk .sl{overflow-y:auto;flex:1;min-height:0;position:relative;overscroll-behavior:contain}#stk h3{margin:10px 0 6px;font-size:13px}
+.sg{display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:4px}.sg button{min-height:42px;padding:0;display:grid;place-items:center;background:transparent;border-color:transparent}.sg button[hidden]{display:none}.sg .st{width:27px;height:27px;font-size:24px;line-height:27px}.sg button.on{background:var(--soft);border-color:var(--accent)}
+.qx .q{font-size:18px}.qx details p{white-space:pre-wrap}
+@media(max-width:600px){#stk{left:8px;right:8px;width:auto;top:auto;bottom:8px;height:46vh}}
+.n.d0 .tp,.n.d0 .tp.ok{color:#fff}

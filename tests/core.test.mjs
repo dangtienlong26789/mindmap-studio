@@ -124,3 +124,12 @@ test('dán câu hỏi theo KID: vào đúng ý cũ, không cảnh báo, không �
   const r = C.applyCapture(m, C.parseCapture('- B\n  > KID: T-0000000A\n  > Hỏi: Vì sao?\n  > Đáp: Do x'), { targetId: m.root.id }), s = C.splitNotes(C.index(r.next.root).get(b.id).node.notes);
   assert.equal(C.count(r.next.root), C.count(m.root)); assert.equal(s.body, 'Ghi chú cũ'); assert.deepEqual(s.qa, [{ q: 'Vì sao?', a: 'Do x' }]); assert.deepEqual(r.report[0].warn, []);
 });
+
+test('sticker và việc: gộp hai máy, dọn mục hỏng, bản cho Claude đọc', () => {
+  const b = M(), l = structuredClone(b), r = structuredClone(b); find(b, 'a1').node.icons = ['💊', ':p1']; find(l, 'a1').node.icons = ['💊', ':p1', ':uterus']; find(r, 'a1').node.icons = [':p1', '❗'];
+  find(l, 'a2').node.task = 'todo'; find(b, 'b').node.task = 'todo'; find(l, 'b').node.task = 'todo'; find(r, 'b').node.task = 'done';
+  const m = C.mergeMaps(b, l, r).map ?? C.mergeMaps(b, l, r); assert.deepEqual([...find(m, 'a1').node.icons].sort(), [':p1', ':uterus', '❗'].sort());
+  assert.equal(find(m, 'a2').node.task, 'todo'); assert.equal(find(m, 'b').node.task, 'done'); assert.deepEqual(C.tasksOf(m.root), { done: 1, all: 2 });
+  assert.equal(C.sameContent(l, b), false); const light = C.lightMap(m), x = find(light, 'a1').node; assert.ok(x.stickers.includes('Tử cung') && !x.icons);
+  const bad = M(); bad.root.icons = [':p1', ':p2', 5, 'x'.repeat(40), '💊', '💊']; bad.root.task = 'x'; const ok = C.normalizeMap(bad).root; assert.deepEqual(ok.icons, [':p1', '💊']); assert.equal(ok.task, undefined);
+});

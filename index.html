@@ -8,9 +8,9 @@
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f5c5e">
 <script>document.documentElement.dataset.theme=localStorage.getItem('mm-theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark')</script>
-<meta name="version" content="eefc9c2b">
-<link rel="stylesheet" href="app.css?v=eefc9c2b">
-<script type="importmap">{"imports":{"./core.js":"./core.js?v=eefc9c2b","./store.js":"./store.js?v=eefc9c2b","./drive.js":"./drive.js?v=eefc9c2b"}}</script>
+<meta name="version" content="090babb6">
+<link rel="stylesheet" href="app.css?v=090babb6">
+<script type="importmap">{"imports":{"./core.js":"./core.js?v=090babb6","./stickers.js":"./stickers.js?v=090babb6","./store.js":"./store.js?v=090babb6","./drive.js":"./drive.js?v=090babb6"}}</script>
 </head>
 <body>
 <header id="top">
@@ -39,10 +39,11 @@
 </div>
 <div id="rec" role="region" aria-label="Đang ghi âm" hidden></div>
 <div id="note" role="dialog" aria-label="Ghi chú nhánh" hidden></div>
+<div id="stk" role="dialog" aria-label="Sticker" hidden></div>
 <div id="pop" hidden></div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" hidden>
-<script type="module" src="app.js?v=eefc9c2b"></script>
+<script type="module" src="app.js?v=090babb6"></script>
 </body>
 </html>

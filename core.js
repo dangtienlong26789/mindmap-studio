@@ -1,4 +1,5 @@
 // Phần lõi: không đụng tới giao diện, chạy được cả trong Node để kiểm thử.
+import * as ST from './stickers.js';
 export const uid = () => crypto.randomUUID();
 export const key = t => String(t ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
 export const fold = t => key(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
@@ -53,6 +54,8 @@ export function normalizeMap(d) {
     n.color ??= null; n.collapsed = !!n.collapsed; n.x ??= 0; n.y ??= 0;
     if (!Array.isArray(n.children)) n.children = [];
     if (n.attachments !== undefined && !Array.isArray(n.attachments)) delete n.attachments;
+    if (n.icons !== undefined) { n.icons = ST.tidy(n.icons); if (!n.icons.length) delete n.icons; }
+    if (n.task !== undefined && n.task !== 'todo' && n.task !== 'done') delete n.task;
     n.children.forEach(walkRaw);
   }
   if (typeof d.id !== 'string' || !d.id) d.id = uid();
@@ -87,6 +90,7 @@ export function lightMap(map) {
     delete n.x; delete n.y; delete n.collapsed; if (n.color == null) delete n.color;
     const files = (n.attachments || []).filter(a => a.kind !== 'link').map(a => ({ kind: a.kind, name: a.name, ...(a.url && { url: a.url }) }));
     delete n.attachments; if (files.length) n.files = files;
+    if (n.icons) { n.stickers = n.icons.map(ST.nameOf); delete n.icons; }
   });
   return { note: 'Bản cây gọn do MindMap Studio tự tạo, không có ảnh. Không sửa tệp này.', id: m.id, topic: m.root.title, revision: m.revision, updatedAt: m.updatedAt, root: m.root };
 }
@@ -285,7 +289,7 @@ export function mergeMaps(base, local, remote) {
   const flat = m => { const o = new Map(); if (m) walk(m.root, (n, p) => o.set(n.id, { n, p: p?.id ?? null, order: n.children.map(c => c.id) })); return o; };
   const B = flat(base), L = flat(local), R = flat(remote), out = new Map(), notes = [];
   const lr = local.root.id;
-  const touched = (X, id) => { const x = X.get(id), b = B.get(id); return !b || x.p !== b.p || ['title', 'notes', 'color', 'attachments'].some(f => !same(x.n[f], b.n[f])); };
+  const touched = (X, id) => { const x = X.get(id), b = B.get(id); return !b || x.p !== b.p || ['title', 'notes', 'color', 'attachments', 'icons', 'task'].some(f => !same(x.n[f], b.n[f])); };
   const liveUnder = (X, Y, id) => touched(X, id) || X.get(id).order.some(c => (!Y.has(c) || touched(X, c)) && liveUnder(X, Y, c));
   for (const id of new Set([...L.keys(), ...R.keys()])) {
     const l = L.get(id), r = R.get(id), b = B.get(id);
@@ -306,6 +310,9 @@ export function mergeMaps(base, local, remote) {
       notes.push({ id, title, why: 'Ghi chú sửa ở cả hai nơi: đã ghép cả hai' });
     }
     n.color = pick('color', l.n.color, r.n.color, b?.n.color)[0];
+    const bi = b?.n.icons || [], li0 = l.n.icons || [], ri0 = r.n.icons || [], ic = ST.tidy([...li0.filter(i => ri0.includes(i) || !bi.includes(i)), ...ri0.filter(i => !li0.includes(i) && !bi.includes(i))]);
+    if (ic.length) n.icons = ic; else delete n.icons;
+    const tk = pick('task', l.n.task, r.n.task, b?.n.task)[0]; if (tk) n.task = tk; else delete n.task;
     const [p, cp] = pick('p', l.p, r.p, b?.p); n.p = p;
     if (cp) notes.push({ id, title, why: 'Nhánh được chuyển đến hai chỗ khác nhau: giữ vị trí của máy này' });
     const la = l.n.attachments || [], ra = r.n.attachments || [], ba = new Set((b?.n.attachments || []).map(a => a.id));
@@ -338,7 +345,7 @@ export function mergeMaps(base, local, remote) {
 }
 /** So nội dung, bỏ qua trạng thái thu/mở. */
 export function sameContent(a, b) {
-  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : []), ...(x.masks?.length ? [x.masks] : [])])])); return JSON.stringify(r); };
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, n.icons || [], n.task ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : []), ...(x.masks?.length ? [x.masks] : [])])])); return JSON.stringify(r); };
   return s(a) === s(b);
 }
 
@@ -368,6 +375,8 @@ export function grade(rec, g, day = today()) {
   return r;
 }
 /** Thẻ ôn: ý có ghi chú hoặc câu hỏi; hoặc nhánh có từ 2 ý con để kể lại. */
+/** Số việc đã xong và tổng số việc nằm dưới một nhánh, không tính chính nó. */
+export function tasksOf(n) { let done = 0, all = 0; for (const c of n.children) walk(c, x => { if (x.task) { all++; if (x.task === 'done') done++; } }); return { done, all }; }
 export function cardsOf(map, fromId) {
   const out = [], start = fromId ? index(map.root).get(fromId) : null;
   walk(map.root, (n, p, path) => {

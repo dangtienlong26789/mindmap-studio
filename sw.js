@@ -1,5 +1,5 @@
 // Luôn ưu tiên bản mới trên mạng; mất mạng thì dùng bản đã lưu.
-const NAME = 'mindmap-studio-v2', FILES = ['./', 'app.css', 'app.js', 'core.js', 'drive.js', 'store.js', 'icon.svg', 'manifest.webmanifest'];
+const NAME = 'mindmap-studio-v2', FILES = ['./', 'app.css', 'app.js', 'core.js', 'drive.js', 'stickers.js', 'store.js', 'icon.svg', 'manifest.webmanifest'];
 const plain = u => u.split(/[?#]/)[0];   // mỗi tệp chỉ giữ một bản, là bản mới nhất
 self.addEventListener('install', e => { e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); self.skipWaiting(); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(k => k.startsWith('mindmap-studio-') && k !== NAME).map(k => caches.delete(k)))).then(() => self.clients.claim())));
