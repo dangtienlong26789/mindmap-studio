@@ -103,14 +103,15 @@ function nodeHTML(v) {
   const links = at.filter(a => a.kind === 'link').length, audio = at.filter(a => a.kind === 'audio').length, other = at.length - links - im.length - audio, r = S.prog[n.id];
   return `<div class="t">${esc(n.title)}</div>${im.map(a => S.blobs.has(a.id) ? `<img src="${esc(S.blobs.get(a.id))}" alt="${esc(a.name)}" draggable="false">` : '').join('')}`
     + (s.body && S.prefs.notes ? `<div class="nt">${esc(s.body.length > 170 ? s.body.slice(0, 165) + '…' : s.body)}</div>` : '')
-    + (links || other || audio || (s.body && !S.prefs.notes) ? `<div class="bd">${s.body && !S.prefs.notes ? '<button data-act="notenode" title="Xem ghi chú">✎ Ghi chú</button>' : ''}${links ? `<button data-act="openlink" title="Mở tài liệu gốc">↗ ${links > 1 ? links + ' tài liệu' : 'Tài liệu'}</button>` : ''}${audio ? `<button data-act="play" title="Nghe ghi âm">♪ ${audio > 1 ? audio + ' ghi âm' : 'Ghi âm'}</button>` : ''}${other ? `<span>▤ ${other}</span>` : ''}</div>` : '')
+    + (links || other || audio ? `<div class="bd">${links ? `<button data-act="openlink" title="Mở tài liệu gốc">↗ ${links > 1 ? links + ' tài liệu' : 'Tài liệu'}</button>` : ''}${audio ? `<button data-act="play" title="Nghe ghi âm">♪ ${audio > 1 ? audio + ' ghi âm' : 'Ghi âm'}</button>` : ''}${other ? `<span>▤ ${other}</span>` : ''}</div>` : '')
+    + (s.body ? `<button class="ni" data-act="notenode" title="Xem và sửa ghi chú" aria-label="Xem và sửa ghi chú">${svg('note')}</button>` : '')
     + (S.prefs.levels && r?.lv ? `<i class="lv" style="background:var(--l${r.lv})" title="L${r.lv} · ${LV[r.lv]}"></i>` : '')
     + (n.children.length && n !== viewRoot() ? `<button class="f ${n.collapsed ? '' : 'open'}" data-act="fold" aria-label="${n.collapsed ? 'Mở' : 'Thu'} nhánh">${n.collapsed ? C.count(n) - 1 : '−'}</button>` : '');
 }
 let editing = null;
 function draw(keep = true) {
   const r = rec(); $('#title').textContent = r ? r.data.root.title : 'MindMap Studio';
-  if (!r) { els.forEach(e => e.remove()); els.clear(); sigs.clear(); $('#wires').innerHTML = ''; drawInfo(); return; }
+  if (!r) { els.forEach(e => e.remove()); els.clear(); sigs.clear(); $('#wires').innerHTML = ''; drawInfo(); drawLevels(); return; }
   const vs = visible(), live = new Set(vs.map(v => v.n.id)), host = $('#nodes'), old = S.pos, anchor = keep && primary() && old.get(primary());
   for (const [id, e] of els) if (!live.has(id)) { e.remove(); els.delete(id); sigs.delete(id); }
   for (const v of vs) {
@@ -121,7 +122,7 @@ function draw(keep = true) {
     const h = nodeHTML(v); if (sigs.get(v.n.id) !== h) { e.innerHTML = h; sigs.set(v.n.id, h); }
   }
   $('#board').classList.toggle('hide', S.prefs.hide);
-  relayout(vs, anchor); drawBar(); drawInfo();
+  relayout(vs, anchor); drawBar(); drawInfo(); drawLevels();
 }
 function relayout(vs = visible(), anchor) {
   const size = new Map(vs.map(v => { const e = els.get(v.n.id); return [v.n.id, { w: e.offsetWidth, h: e.offsetHeight }]; }));
@@ -190,8 +191,14 @@ function move(ids, to, idx) {
     const p = node(to), k = mark ? p.children.findIndex(c => c.id === mark) : p.children.length; p.children.splice(k, 0, ...ns); if (idx == null) p.collapsed = false; });
 }
 function nudge(d) { const e = at(primary()); if (!e?.parent) return; const i = e.parent.children.indexOf(e.node), j = i + d; if (j < 0 || j >= e.parent.children.length) return; edit(() => { const l = node(e.parent.id).children; [l[i], l[j]] = [l[j], l[i]]; }); }
-function fold(id, v) { const n = node(id); if (!n?.children.length || n === root()) return; n.collapsed = v ?? !n.collapsed; if (n.collapsed && !S.sel.every(s => s === id || !C.contains(n, s))) S.sel = [id]; touchRec(rec(), false); const s = S.sel; S.sel = [id]; draw(); if (s[0] !== id) { S.sel = s; draw(); } }
-function foldTo(depth) { C.walk(root(), (n, p, path) => { n.collapsed = n.children.length > 0 && path.length >= depth && n !== root(); }); if (!S.pos.has(primary())) S.sel = [root().id]; touchRec(rec(), false); S.sel = S.sel.filter(id => visible().some(v => v.n.id === id)); if (!S.sel.length) S.sel = [viewRoot().id]; draw(false); fit(); }
+function fold(id, v) { const n = node(id); if (!n?.children.length || n === root()) return; n.collapsed = v ?? !n.collapsed; if (n.collapsed) C.walk(n, c => { if (c.children.length) c.collapsed = true; }); if (n.collapsed && !S.sel.every(s => s === id || !C.contains(n, s))) S.sel = [id]; touchRec(rec(), false); const s = S.sel; S.sel = [id]; draw(); if (s[0] !== id) { S.sel = s; draw(); } }
+/** Cấp tính từ chủ đề đang xem. Thu luôn các tầng bên trong, nên mở lại sẽ chỉ ra từng cấp. */
+const depths = () => { const m = new Map(); (function go(n, d) { m.set(n.id, d); n.children.forEach(c => go(c, d + 1)); })(viewRoot(), 0); return m; };
+const levelNow = () => { const d = depths(); return Math.max(0, ...visible().map(v => d.get(v.n.id))); };
+function afterFold() { const seen = new Set(visible().map(v => v.n.id)); S.sel = S.sel.filter(id => seen.has(id)); if (!S.sel.length) S.sel = [viewRoot().id]; touchRec(rec(), false); draw(false); home(); }
+function foldTo(depth) { if (!rec()) return; const d = depths(); C.walk(viewRoot(), n => { if (n !== viewRoot()) n.collapsed = n.children.length > 0 && d.get(n.id) >= depth; }); afterFold(); }
+function moreLevel() { if (!rec()) return; const d = depths(), shut = visible().map(v => v.n).filter(n => n.collapsed && n.children.length && n !== viewRoot()); if (!shut.length) return; const min = Math.min(...shut.map(n => d.get(n.id))); shut.forEach(n => { if (d.get(n.id) === min) n.collapsed = false; }); afterFold(); }
+function drawLevels() { const b = $('#levels'); b.hidden = !rec(); if (b.hidden) return; const now = levelNow(), max = Math.max(0, ...depths().values()), shut = visible().some(v => v.n.collapsed && v.n.children.length && v.n !== viewRoot()); $('#lvn').textContent = `Cấp ${now}/${max}`; b.querySelector('[data-act=less]').disabled = b.querySelector('[data-act=foldall]').disabled = now <= 1; b.querySelector('[data-act=deeper]').disabled = !shut; }
 function copyBranch(cut) { const ids = tops().length ? tops() : [root().id]; S.clip = ids.map(id => structuredClone(node(id))); S.clipText = S.clip.map(n => C.toMarkdown(n)).join('\n'); navigator.clipboard?.writeText(S.clipText).catch(() => {}); toast(cut ? 'Đã cắt nhánh' : 'Đã sao chép nhánh'); if (cut) remove(); }
 function startEdit(id, fresh = false, replace = false) {
   const e = els.get(id), t = e?.querySelector('.t'); if (!t || (S.prefs.hide && e.classList.contains('cov'))) return; stopEdit();
@@ -223,7 +230,7 @@ function arrow(k) {
 /* ---------- Chuột, chạm, bàn phím ---------- */
 const board = $('#board'), ptr = new Map(); let g = null;
 board.addEventListener('pointerdown', e => {
-  $('#pop').hidden = true; if (e.target.closest('button') || e.target.isContentEditable || e.button === 2) return; if (editing) stopEdit();
+  $('#pop').hidden = true; closeNote(); if (e.target.closest('button') || e.target.isContentEditable || e.button === 2) return; if (editing) stopEdit();
   board.focus({ preventScroll: true }); ptr.set(e.pointerId, e); board.setPointerCapture(e.pointerId); const el = e.target.closest('.n');
   if (ptr.size === 2) { const [a, b] = [...ptr.values()]; clearTimeout(g?.hold); endDrag(); g = { pinch: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), k: S.view.k }; return; }
   g = { x: e.clientX, y: e.clientY, vx: S.view.x, vy: S.view.y, id: el?.dataset.id, moved: false, touch: e.pointerType === 'touch' };
@@ -271,7 +278,7 @@ function nodeMenu(x, y) {
 const typing = e => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
 addEventListener('keydown', e => {
   const m = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
-  if (e.key === 'Escape') { $('#pop').hidden = true; if (S.focus && S.mode === 'map' && !$('#dlg').open && !typing(e)) { const f = S.focus; S.focus = null; S.sel = [f]; draw(false); show(f, true); } }
+  if (e.key === 'Escape') { $('#pop').hidden = true; if (noteSave) { closeNote(); board.focus(); return; } if (S.focus && S.mode === 'map' && !$('#dlg').open && !typing(e)) { const f = S.focus; S.focus = null; S.sel = [f]; draw(false); show(f, true); } }
   if ($('#dlg').open) return;
   if (m && k === 'k') { e.preventDefault(); return search(); }
   if (typing(e)) return;
@@ -428,7 +435,7 @@ function copyPos(branch) { if (!rec()) return; flush(); copy(JSON.stringify(C.po
 
 /* ---------- Thư viện ---------- */
 function openMap(id) {
-  stopEdit(); S.cur = id; S.focus = null; S.undo = []; S.redo = []; S.reveal.clear(); els.forEach(e => e.remove()); els.clear(); sigs.clear(); S.pos = new Map();
+  stopEdit(); closeNote(); S.cur = id; S.focus = null; S.undo = []; S.redo = []; S.reveal.clear(); els.forEach(e => e.remove()); els.clear(); sigs.clear(); S.pos = new Map();
   const r = rec(); if (r) { r.opened = Date.now(); touchRec(r, false); S.sel = [r.data.root.id]; } DB.set('cur', id); draw(false); home(); drawSide(); if (innerWidth <= 900) body.classList.add('noside');
 }
 function drawSide() {
@@ -473,7 +480,21 @@ function drawBar() {
   if ($('#bar').dataset.h !== h) { const x = $('#bar').scrollLeft; $('#bar').innerHTML = h; $('#bar').dataset.h = h; $('#bar').scrollLeft = x; }
   $('#crumb').innerHTML = S.focus && rec() ? `<button data-act="unfocus">← Xem cả sơ đồ</button>` : '';
 }
-function openNote(id = primary()) { if (!node(id)) return; body.classList.remove('noinfo'); if (primary() !== id || S.sel.length > 1) pick(id); else draw(); show(id); const t = $('#nt'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({ block: 'nearest' }); } }
+/** Ô ghi chú tự lưu khi ngừng gõ; mã kiến thức và nguồn được giữ nguyên. */
+function bindNote(t, id) {
+  let w; const save = () => { clearTimeout(w); const x = rec() && node(id); if (x && C.splitNotes(x.notes).body !== t.value.trim()) edit(() => { x.notes = C.joinNotes(t.value, C.splitNotes(x.notes).meta); }); };
+  t.onchange = save; t.oninput = () => { clearTimeout(w); w = setTimeout(save, 900); }; return save;
+}
+let noteSave = null;
+function closeNote() { if (!noteSave) return; const f = noteSave; noteSave = null; f(); $('#note').hidden = true; $('#note').innerHTML = ''; }
+function openNote(id = primary(), write = true) {
+  closeNote(); const n = node(id), e = els.get(id); if (!n || !e) return; if (primary() !== id || S.sel.length > 1) pick(id); show(id);
+  const box = $('#note'); box.innerHTML = `<div class="row" style="flex-wrap:nowrap"><b class="grow">${esc(n.title)}</b><button class="ic" data-act="noteclose" aria-label="Đóng ghi chú">✕</button></div><textarea id="nq" aria-label="Ghi chú" placeholder="Giải thích, cơ chế, ngưỡng, điểm dễ nhầm…">${esc(C.splitNotes(n.notes).body)}</textarea><p class="sm dim">Tự lưu khi ngừng gõ</p>`;
+  box.hidden = false; noteSave = bindNote($('#nq'), id);
+  const a = els.get(id).getBoundingClientRect(), w = box.offsetWidth, vh = window.visualViewport?.height || innerHeight, x = a.right + 14 + w < innerWidth ? a.right + 14 : a.left - 14 - w > 0 ? a.left - 14 - w : (innerWidth - w) / 2;
+  box.style.left = Math.max(8, x) + 'px'; box.style.top = Math.max(60, Math.min(a.top, vh * .38, vh - box.offsetHeight - 10)) + 'px';   // chừa chỗ cho bàn phím ảo
+  if (write || !$('#nq').value) { const t = $('#nq'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
 let infoFor = '';
 function drawInfo() {
   const box = $('#info'), n = rec() && node(primary()); if (!n) { box.innerHTML = ''; infoFor = ''; return; }
@@ -487,8 +508,7 @@ function drawInfo() {
    <div class="row" style="margin-top:9px"><button data-act="rec">● Ghi âm</button><button data-act="audio">+ Tệp audio</button><button data-act="img">+ Ảnh</button><button data-act="link">+ Liên kết</button></div>
    <h3>Mức nhớ</h3><p class="row" style="margin:0">${lvb(r?.lv)} <span>${LV[r?.lv || 0]}${r?.due ? ` · ôn ${r.due <= day ? 'hôm nay' : r.due.split('-').reverse().slice(0, 2).join('/')}` : ''}</span></p>${r?.miss ? `<p class="sm dim" style="margin:4px 0">Đã quên ${r.miss} lần</p>` : ''}
    <div class="row" style="margin-top:9px"><button data-act="studybranch">Ôn nhánh này</button><button data-act="posbranch">Sao chép vị trí</button></div><h3>Màu nhánh</h3>${sw(n)}${s.kid ? `<p class="sm dim" style="margin-top:18px">Mã kiến thức ${esc(s.kid)}</p>` : ''}`;
-  const t = $('#nt'); let w; const save = () => { clearTimeout(w); const x = node(n.id); if (x && C.splitNotes(x.notes).body !== t.value.trim()) edit(() => { x.notes = C.joinNotes(t.value, C.splitNotes(x.notes).meta); }); };
-  t.onchange = save; t.oninput = () => { clearTimeout(w); w = setTimeout(save, 900); };   // tự lưu khi ngừng gõ
+  const t = $('#nt'); bindNote(t, n.id);
 }
 const sw = n => `<div class="sw"><button data-act="color" data-v="" class="${n.color ? '' : 'on'}" style="--c:var(--raise)" title="Theo nhánh cha" aria-label="Theo nhánh cha"></button>${Object.entries(PAL).map(([k, v]) => `<button data-act="color" data-v="${v}" class="${n.color === v ? 'on' : ''}" style="--c:${v}" title="${k}" aria-label="${k}"></button>`).join('')}</div>`;
 const findAtt = id => { for (const r of S.maps.values()) { let a; C.walk(r.data.root, n => { a ||= (n.attachments || []).find(x => x.id === id); }); if (a) return a; } };
@@ -548,7 +568,7 @@ function drawProgress() {
    <p class="sec" style="margin-top:30px">Số ý đến hạn trong 14 ngày tới</p><div class="days">${days.map((d, i) => `<div><span>${n[i] || ''}</span><i style="height:${n[i] / mx * 75}%"></i><span>${i ? +d.slice(8) : 'Nay'}</span></div>`).join('')}</div>
    <div class="row" style="margin-top:30px"><p class="sec grow" style="margin:0">Ý còn yếu</p>${weak.length ? '<button data-act="copyweak">Sao chép cho Claude kiểm tra</button>' : ''}</div><div>${weak.slice(0, 30).map(weakRow).join('') || '<p class="dim">Chưa có ý nào bị đánh dấu yếu.</p>'}</div></div>`;
 }
-function setMode(m) { stopEdit(); S.mode = m; body.dataset.mode = m; $('#mapView').hidden = m !== 'map'; $('#study').hidden = m !== 'study'; $('#progress').hidden = m !== 'progress'; document.querySelectorAll('#tabs button').forEach(b => { b.classList.toggle('on', b.dataset.v === m); b.setAttribute('aria-current', b.dataset.v === m); }); if (m === 'study') drawStudy(); if (m === 'progress') drawProgress(); if (m === 'map') draw(); }
+function setMode(m) { stopEdit(); closeNote(); S.mode = m; body.dataset.mode = m; $('#mapView').hidden = m !== 'map'; $('#study').hidden = m !== 'study'; $('#progress').hidden = m !== 'progress'; document.querySelectorAll('#tabs button').forEach(b => { b.classList.toggle('on', b.dataset.v === m); b.setAttribute('aria-current', b.dataset.v === m); }); if (m === 'study') drawStudy(); if (m === 'progress') drawProgress(); if (m === 'map') draw(); }
 
 /* ---------- Tìm kiến thức ---------- */
 function search() {
@@ -643,10 +663,10 @@ const A = {
   menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('.json,.md,.txt', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys]].filter(i => i !== undefined)),
   open: (e, b) => { openMap(b.dataset.id); setMode('map'); }, folder: (e, b) => { S.prefs.closed[b.dataset.id] = !S.prefs.closed[b.dataset.id]; savePrefs(); drawSide(); }, newmap: () => newMap(), newfolder: () => newFolder(), mapmenu: (e, b) => mapMenu(b.dataset.id, ...here(e)), foldermenu: (e, b) => folderMenu(b.dataset.id, ...here(e)),
   capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('.md,.txt', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; preview(); }), capok: capOk,
-  copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id), rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
+  copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id, false), noteclose: closeNote, foldall: () => foldTo(1), less: () => foldTo(Math.max(1, levelNow() - 1)), deeper: moreLevel, rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
   recstudy: (e, b) => record(b.dataset.m, b.dataset.id), undo: () => step(S.undo, S.redo), redo: () => step(S.redo, S.undo), del: remove,
   hide: () => { S.prefs.hide = !S.prefs.hide; S.reveal.clear(); savePrefs(); draw(); if (S.prefs.hide) toast('Đã che các ý. Tự nhớ lại rồi bấm từng ý để mở.'); },
-  viewmenu: e => { const t = (k, on, off) => [S.prefs[k] ? off : on, () => { S.prefs[k] = !S.prefs[k]; savePrefs(); draw(); if (k === 'both') fit(); }]; menu(...here(e), [t('both', 'Bố cục hai bên', 'Bố cục một bên'), t('notes', 'Hiện ghi chú trên sơ đồ', 'Ẩn ghi chú trên sơ đồ'), t('levels', 'Hiện mức nhớ', 'Ẩn mức nhớ'), null, ['Mở tất cả nhánh', () => foldTo(99)], ['Chỉ hiện cấp 1', () => foldTo(1)], ['Hiện đến cấp 2', () => foldTo(2)], ['Hiện đến cấp 3', () => foldTo(3)]]); },
+  viewmenu: e => { const t = (k, on, off) => [S.prefs[k] ? off : on, () => { S.prefs[k] = !S.prefs[k]; savePrefs(); draw(); if (k === 'both') fit(); }]; menu(...here(e), [t('both', 'Bố cục hai bên', 'Bố cục một bên'), t('notes', 'Hiện ghi chú trên sơ đồ', 'Ẩn ghi chú trên sơ đồ'), t('levels', 'Hiện mức nhớ', 'Ẩn mức nhớ'), null, ['Thu hết về cấp 1', () => foldTo(1)], ['Hiện đến cấp 2', () => foldTo(2)], ['Hiện đến cấp 3', () => foldTo(3)], ['Mở tất cả nhánh', () => foldTo(99)]]); },
   zoom: (e, b) => +b.dataset.v ? zoomAt(S.view.k * (b.dataset.v > 0 ? 1.2 : 1 / 1.2)) : zoomAt(1), fit, unfocus: () => { const f = S.focus; S.focus = null; draw(false); show(f, true); }, fold: (e, b) => fold(b.closest('.n').dataset.id),
   openlink: (e, b) => { const l = node(b.closest('.n').dataset.id).attachments.filter(a => a.kind === 'link' && C.safeUrl(a.url)), go = a => open(a.url, '_blank', 'noopener'); if (l.length === 1) go(l[0]); else if (l.length) menu(...here(e), l.map(a => [a.name, () => go(a)])); },
   color: (e, b) => edit(() => S.sel.forEach(id => { node(id).color = b.dataset.v || null; })), zoomimg: (e, b) => lightbox(b.dataset.id), attmenu: (e, b) => attMenu(b.dataset.id, ...here(e)),
@@ -656,8 +676,8 @@ const A = {
 };
 function keys() { dialog('Phím tắt', `<div class="keys">${[['Tab', 'Thêm nhánh con'], ['Enter', 'Thêm nhánh cùng cấp'], ['Gõ chữ', 'Thay tên nhánh đang chọn'], ['F2 / bấm đúp', 'Sửa tên'], ['F4', 'Viết ghi chú'], ['Phím cách', 'Thu hoặc mở nhánh'], ['Mũi tên', 'Di chuyển giữa các nhánh'], ['Alt + ↑ ↓', 'Đổi thứ tự nhánh'], ['Shift + bấm', 'Chọn nhiều nhánh'], ['⌘Z / ⌘⇧Z', 'Hoàn tác / làm lại'], ['⌘C ⌘X ⌘V', 'Sao chép, cắt, dán nhánh hoặc ảnh'], ['⌘K', 'Tìm trong toàn bộ kiến thức'], ['⌘0', 'Vừa màn hình'], ['Khi ôn', 'Phím cách mở đáp án, 1–4 để chấm']].map(([a, b]) => `<kbd>${a}</kbd><span>${b}</span>`).join('')}</div>`); }
 document.addEventListener('click', e => { if (!e.target.closest('#pop') && !e.target.closest('[data-act]')) $('#pop').hidden = true; const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; $('#pop').hidden = true; A[b.dataset.act]?.(e, b); });
-addEventListener('beforeunload', e => { stopEdit(); if (R?.rec) e.preventDefault(); if (document.activeElement?.id === 'nt') document.activeElement.blur(); if (pending.size) { flush(); e.preventDefault(); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); if (S.prefs.auto) sync(); } else if (Date.now() - S.prefs.last > 60000 && S.prefs.auto) sync(); });
+addEventListener('beforeunload', e => { stopEdit(); closeNote(); if (R?.rec) e.preventDefault(); if (document.activeElement?.id === 'nt') document.activeElement.blur(); if (pending.size) { flush(); e.preventDefault(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { noteSave?.(); flush(); if (S.prefs.auto) sync(); } else if (Date.now() - S.prefs.last > 60000 && S.prefs.auto) sync(); });
 addEventListener('online', () => { setSync(); soon(1000); }); addEventListener('offline', setSync); setInterval(() => { setSync(); if (!document.hidden && S.prefs.auto && Date.now() - S.prefs.last > 180000) sync(); }, 30000);
 // Hai thẻ trình duyệt cùng mở sẽ ghi đè nhau: thẻ mở sau được dùng, thẻ trước dừng lại.
 const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { if (R?.rec) await finishRec(); await flush(); clearTimeout(syncT); S.prefs.auto = false; busy = true; body.innerHTML = '<div class="empty"><h2>MindMap Studio đang mở ở thẻ khác</h2><p>Dữ liệu ở thẻ này đã được lưu.</p><button class="p" onclick="location.reload()">Dùng ở thẻ này</button></div>'; };

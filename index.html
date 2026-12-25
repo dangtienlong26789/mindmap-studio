@@ -28,6 +28,7 @@
       <div id="bar" role="toolbar" aria-label="Công cụ sơ đồ"></div>
       <div id="crumb"></div>
       <div id="board" tabindex="0" aria-label="Sơ đồ tư duy"><div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div><div id="drop"></div></div>
+      <div id="levels" role="group" aria-label="Thu mở theo cấp" hidden><button data-act="foldall" title="Thu tất cả về cấp 1">Thu hết</button><button data-act="less" aria-label="Thu bớt một cấp" title="Thu bớt một cấp">−</button><span id="lvn"></span><button data-act="deeper" aria-label="Mở thêm một cấp" title="Mở thêm một cấp">+</button></div>
       <div id="zoom"><button data-act="zoom" data-v="-1" aria-label="Thu nhỏ">−</button><button data-act="zoom" data-v="0" id="zv" title="Về 100%">100%</button><button data-act="zoom" data-v="1" aria-label="Phóng to">+</button><button data-act="fit" title="Vừa màn hình">Vừa</button></div>
     </section>
     <section id="study" hidden></section>
@@ -36,6 +37,7 @@
   <aside id="info" aria-label="Chi tiết nhánh"></aside>
 </div>
 <div id="rec" role="region" aria-label="Đang ghi âm" hidden></div>
+<div id="note" role="dialog" aria-label="Ghi chú nhánh" hidden></div>
 <div id="pop" hidden></div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
