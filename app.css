@@ -53,7 +53,7 @@ body.noside #side,body.noinfo #info,body:not([data-mode=map]) #info{display:none
 #bar{display:flex;gap:4px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto;scrollbar-width:none;flex:none}
 #bar button{display:flex;gap:7px;align-items:center;white-space:nowrap;background:none;border-color:transparent;flex:none;padding:6px 10px}
 #bar button:hover{background:var(--raise)}#bar button.p{background:var(--teal)}#bar button.on{background:var(--soft);border-color:var(--teal)}
-#bar{container-type:inline-size}@container(max-width:770px){#bar button{padding:6px 8px}#bar button:not([data-act=capture]) .lb0{display:none}}@container(max-width:480px){#bar .lb0{display:none}#bar .sep{display:none}#bar button{padding:6px;gap:0}#bar [data-act=redo]{display:none}}
+#bar{container-type:inline-size}@container(max-width:960px){#bar button{padding:6px 8px;gap:5px}#bar [data-act=capture] .lb0,#bar [data-act=child] .lb0{display:none}}@container(max-width:760px){#bar .lb0{display:none}}@container(max-width:480px){#bar .lb0{display:none}#bar .sep{display:none}#bar button{padding:6px;gap:0}body:not(.locked) #bar [data-act=redo],body:not(.locked) #bar [data-act=sib]{display:none}}
 #bar span.sep{width:1px;background:var(--line);margin:5px 4px;flex:none}
 #crumb{position:absolute;top:62px;left:12px;z-index:5;display:flex;gap:6px;max-width:calc(100% - 24px)}
 #crumb button{background:var(--panel);font-size:13px;box-shadow:var(--shadow)}
@@ -167,3 +167,6 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .mk.on{background:none;border:2px dashed #e08a12;color:transparent}
 .med .occ{touch-action:none;cursor:crosshair}.med .mk{background:#ffb454d9;cursor:move}.med .mk.sel{outline:3px solid #2f9bff;outline-offset:1px}
 .cp .df{position:sticky;bottom:0;background:var(--panel);padding:10px 0;z-index:2}.cp .pv{max-height:46dvh;overflow:auto}
+.locked .ed{display:none}.nf{flex-wrap:nowrap;margin-top:6px}.nf button{display:flex;align-items:center;gap:5px;color:var(--bad);min-height:34px;padding:0 8px}.nf svg{width:17px;height:17px}
+#bar button[data-act=unfocus]{background:var(--soft)}
+.n.hub{border-width:2.5px;border-radius:15px}.n.hub .t{font-size:19px;font-weight:700}
