@@ -662,7 +662,20 @@ const occ = (a, show = false) => `<div class="occ"><img src="${esc(S.blobs.get(a
 const hasMask = a => C.masksOf(a).length > 0 && S.blobs.has(a.id), mine = id => !!rec() && S.mode === 'map' && [...C.index(root()).values()].some(e => (e.node.attachments || []).some(a => a.id === id));
 function lightbox(id) {
   const a = findAtt(id); if (!a || !S.blobs.has(id)) return; const m = hasMask(a), own = mine(id);
-  dialog(a.name, `${m ? occ(a) : `<img src="${esc(S.blobs.get(id))}" alt="${esc(a.name)}">`}${m || own ? `<div class="row">${m ? '<span class="dim sm grow">Tự gọi tên, rồi chạm từng ô để mở</span><button data-act="maskall">Mở hết</button>' : ''}${own ? `<button data-act="maskedit" data-id="${esc(id)}">${m ? 'Sửa ô che' : 'Che nhãn để ôn'}</button>` : ''}</div>` : ''}`, true).classList.add('lb');
+  dialog(a.name, `${m ? occ(a) : `<img src="${esc(S.blobs.get(id))}" alt="${esc(a.name)}">`}${m || own ? `<div class="row">${m ? '<span class="dim sm grow">Tự gọi tên, rồi chạm từng ô để mở</span><button data-act="maskall">Mở hết</button>' : ''}${own ? `<button data-act="maskedit" data-id="${esc(id)}">${m ? 'Sửa ô che' : 'Che nhãn để ôn'}</button>` : ''}</div>` : ''}`, true).classList.add('lb'); zoomable($('#dlg .occ') || $('#dlg .db > img'));
+}
+/** Phóng riêng tấm ảnh: chụm hai ngón, chạm đúp, hoặc chụm trên bàn di. Trang không bị phóng theo. */
+function zoomable(el) {
+  if (!el) return; const box = document.createElement('div'); box.className = 'zw'; el.before(box); box.append(el); const P = new Map(); let k = 1, x = 0, y = 0, g = null, tap = 0, moved = false;
+  const set = (nk, cx, cy) => { nk = Math.max(1, Math.min(6, nk)); x = cx - (cx - x) * nk / k; y = cy - (cy - y) * nk / k; k = nk; put(); };
+  const put = () => { const w = box.clientWidth, h = box.clientHeight; x = Math.min(0, Math.max(w - w * k, x)); y = Math.min(0, Math.max(h - h * k, y)); el.style.transformOrigin = `${-el.offsetLeft}px ${-el.offsetTop}px`; el.style.transform = k > 1 ? `translate(${x}px,${y}px) scale(${k})` : ''; };
+  const at = e => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }, two = () => { const [a, b] = [...P.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+  box.onpointerdown = e => { P.set(e.pointerId, at(e)); if (P.size === 1) moved = false; g = P.size === 2 ? { ...two(), k } : null; };
+  box.onpointermove = e => { const o = P.get(e.pointerId); if (!o) return; const n = at(e); if (P.size === 2 && g) { P.set(e.pointerId, n); const t = two(); moved = true; x += t.x - g.x; y += t.y - g.y; g.x = t.x; g.y = t.y; set(g.k * t.d / g.d, t.x, t.y); } else if (k > 1 && (moved || Math.hypot(n[0] - o[0], n[1] - o[1]) > 6)) { if (!moved) { moved = true; box.setPointerCapture(e.pointerId); } x += n[0] - o[0]; y += n[1] - o[1]; P.set(e.pointerId, n); put(); } };
+  const up = e => { if (!P.delete(e.pointerId)) return; g = null; if (e.type === 'pointerup' && !moved && !e.target.closest('button')) { if (Date.now() - tap < 330) { tap = 0; set(k > 1 ? 1 : 2.5, ...at(e)); } else tap = Date.now(); } };
+  box.onpointerup = box.onpointercancel = up; box.onpointerleave = e => { if (!box.hasPointerCapture(e.pointerId)) up(e); };
+  box.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); } }, true);
+  box.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); set(k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * .009), ...at(e)); }, { passive: false });
 }
 /** Kéo trên ảnh để vẽ ô che, kéo ô để dời, chạm ô để chọn rồi xóa. Đóng cửa sổ là lưu. */
 function maskEdit(id) {
@@ -882,6 +895,12 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 addEventListener('online', () => { setSync(); soon(1000); }); addEventListener('offline', setSync); setInterval(() => { setSync(); if (!document.hidden && S.prefs.auto && Date.now() - S.prefs.last > 180000) sync(); }, 30000);
 // Hai thẻ trình duyệt cùng mở sẽ ghi đè nhau: thẻ mở sau được dùng, thẻ trước dừng lại.
 const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { if (R?.rec) await finishRec(); await flush(); clearTimeout(syncT); S.prefs.auto = false; busy = true; body.innerHTML = '<div class="empty"><h2>MindMap Studio đang mở ở thẻ khác</h2><p>Dữ liệu ở thẻ này đã được lưu.</p><button class="p" onclick="location.reload()">Dùng ở thẻ này</button></div>'; };
+
+/* iPad, iPhone: không cho phóng cả trang (sơ đồ và ảnh có cách phóng riêng); nếu vẫn bị phóng thì trả về cỡ chuẩn. */
+for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false });
+let unT, unN = 0; const VP = $('meta[name=viewport]'), vp0 = VP.content;
+function unzoom() { clearTimeout(unT); unT = setTimeout(() => { const v = window.visualViewport; if (!touch || !v || v.scale < 1.03 || unN > 5) { if (v?.scale < 1.03) unN = 0; return; } unN++; VP.content = vp0 + ',minimum-scale=1'; scrollTo(0, 0); setTimeout(() => { VP.content = vp0; unzoom(); }, 120); }, 350); }
+window.visualViewport?.addEventListener('resize', unzoom); addEventListener('pageshow', unzoom); document.addEventListener('visibilitychange', unzoom); unzoom();
 
 (async function boot() {
   if (innerWidth <= 1200) body.classList.add('noinfo'); if (innerWidth <= 900) body.classList.add('noside');
