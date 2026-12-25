@@ -2,6 +2,8 @@
 export const uid = () => crypto.randomUUID();
 export const key = t => String(t ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
 export const fold = t => key(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+/** Ô che nhãn trên ảnh: [trái, trên, rộng, cao], tính theo tỉ lệ 0–1 của ảnh. */
+export const masksOf = a => a?.kind === 'image' && Array.isArray(a.masks) ? a.masks.filter(m => Array.isArray(m) && m.length === 4 && m.every(v => Number.isFinite(v) && v >= 0 && v <= 1) && m[2] > 0 && m[3] > 0) : [];
 /** Lấy địa chỉ web trong đoạn vừa dán, kể cả khi kèm chữ hoặc thiếu https:// */
 export const findUrl = t => { const s = String(t || '').trim(), m = s.match(/https?:\/\/[^\s<>"]+/i); if (m) return m[0]; return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(s) ? 'https://' + s : ''; };
 /** Cách phát một liên kết video ngay trong trang; null nếu không phải video. a.video: người dùng đánh dấu là video. */
@@ -171,7 +173,7 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
       const inc = splitNotes(it.notes), warn = [];
       let ex = parent.children.find(c => key(c.title) === key(it.title));
       const owner = inc.kid && kids.get(inc.kid);
-      if (owner && owner !== ex) { warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
+      if (owner && owner !== ex) { if (inc.body || it.children.length || key(owner.title) !== key(it.title)) warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
       const added = !ex;
       if (!ex) { ex = newNode(it.title); parent.children.push(ex); }
       const old = splitNotes(ex.notes);
@@ -336,7 +338,7 @@ export function mergeMaps(base, local, remote) {
 }
 /** So nội dung, bỏ qua trạng thái thu/mở. */
 export function sameContent(a, b) {
-  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : [])])])); return JSON.stringify(r); };
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : []), ...(x.masks?.length ? [x.masks] : [])])])); return JSON.stringify(r); };
   return s(a) === s(b);
 }
 
@@ -371,7 +373,7 @@ export function cardsOf(map, fromId) {
   walk(map.root, (n, p, path) => {
     if (start && !contains(start.node, n.id)) return;
     const s = splitNotes(n.notes);
-    const type = s.qa.length ? 'qa' : s.body ? 'explain' : n.children.length > 1 && p ? 'list' : '';
+    const type = s.qa.length ? 'qa' : s.body ? 'explain' : n.children.length > 1 && p ? 'list' : (n.attachments || []).some(a => masksOf(a).length) ? 'mask' : '';
     if (type) out.push({ id: n.id, mapId: map.id, type, node: n, path: path.slice(0, -1), notes: s, topic: map.root.title });
   });
   return out;

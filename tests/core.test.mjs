@@ -113,3 +113,14 @@ test('nhận link video', () => {
   assert.equal(v('https://docs.google.com/document/d/abc/edit'), null); assert.equal(v('javascript:alert(1)', true), null); assert.equal(v('https://www.youtube.com/@kenh'), null); assert.equal(v('https://a.vn/x', true).type, 'open'); assert.equal(v('https://a.vn/x.mp4').type, 'file');
   assert.equal(C.findUrl(`Xem hay lắm https://youtu.be/${id}\nnhé`), `https://youtu.be/${id}`); assert.equal(C.findUrl(`youtu.be/${id}`), `https://youtu.be/${id}`); assert.equal(C.findUrl('siêu âm thai'), '');
 });
+
+test('ô che nhãn: tạo thẻ ôn, đồng bộ, bỏ ô hỏng', () => {
+  const m = C.newMap('X'), n = C.newNode('Mặt cắt tiểu não'); n.attachments = [{ id: 'i', kind: 'image', name: 'a', masks: [[.1, .1, .2, .1], [2, 0, 1, 1], 'x'] }]; m.root.children.push(n);
+  assert.equal(C.masksOf(n.attachments[0]).length, 1); assert.equal(C.cardsOf(m)[0].type, 'mask');
+  const k = structuredClone(m); k.root.children[0].attachments[0].masks = [[.1, .1, .3, .1]]; assert.ok(!C.sameContent(m, k)); assert.deepEqual(C.mergeMaps(m, m, k).map.root.children[0].attachments[0].masks, [[.1, .1, .3, .1]]);
+});
+test('dán câu hỏi theo KID: vào đúng ý cũ, không cảnh báo, không đổi ghi chú', () => {
+  const m = C.newMap('X'), a = C.newNode('A'), b = C.newNode('B', 'Ghi chú cũ\nKID: T-0000000A'); a.children.push(b); m.root.children.push(a);
+  const r = C.applyCapture(m, C.parseCapture('- B\n  > KID: T-0000000A\n  > Hỏi: Vì sao?\n  > Đáp: Do x'), { targetId: m.root.id }), s = C.splitNotes(C.index(r.next.root).get(b.id).node.notes);
+  assert.equal(C.count(r.next.root), C.count(m.root)); assert.equal(s.body, 'Ghi chú cũ'); assert.deepEqual(s.qa, [{ q: 'Vì sao?', a: 'Do x' }]); assert.deepEqual(r.report[0].warn, []);
+});

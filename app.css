@@ -160,3 +160,9 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .vid{aspect-ratio:16/9;width:100%;max-height:72dvh;background:#000;border-radius:12px;overflow:hidden}.vid.tall{aspect-ratio:9/16;height:72dvh;width:auto;max-width:100%;margin:auto}.vid iframe,.vid video{width:100%;height:100%;border:0;display:block}
 .btn{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--raise);color:var(--ink);text-decoration:none;white-space:nowrap}
 .vd .row{flex-wrap:nowrap}@media(max-width:600px){.vd .row{flex-wrap:wrap}}
+/* che nhãn trên ảnh */
+.occ{position:relative;width:min(100%,calc(66dvh*var(--r,1.4)));margin:12px auto 0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.occ img,.ans .occ img,.lb .occ img{display:block;width:100%;max-width:none;max-height:none;margin:0;background:#fff;border-radius:6px;cursor:default;pointer-events:none}
+.mk{position:absolute;min-width:0;min-height:0;padding:0;border:1.5px solid #7a4a00;border-radius:4px;background:#ffb454;color:#1b1206;font-size:13px;font-weight:700;display:grid;place-items:center;line-height:1;overflow:hidden}
+.mk.on{background:none;border:2px dashed #e08a12;color:transparent}
+.med .occ{touch-action:none;cursor:crosshair}.med .mk{background:#ffb454d9;cursor:move}.med .mk.sel{outline:3px solid #2f9bff;outline-offset:1px}
