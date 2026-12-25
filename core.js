@@ -64,7 +64,7 @@ export function lightMap(map) {
   const m = structuredClone(map);
   walk(m.root, n => {
     delete n.x; delete n.y; delete n.collapsed; if (n.color == null) delete n.color;
-    const files = (n.attachments || []).filter(a => a.kind !== 'link').map(a => ({ kind: a.kind, name: a.name }));
+    const files = (n.attachments || []).filter(a => a.kind !== 'link').map(a => ({ kind: a.kind, name: a.name, ...(a.url && { url: a.url }) }));
     delete n.attachments; if (files.length) n.files = files;
   });
   return { note: 'Bản cây gọn do MindMap Studio tự tạo, không có ảnh. Không sửa tệp này.', id: m.id, topic: m.root.title, revision: m.revision, updatedAt: m.updatedAt, root: m.root };
@@ -317,9 +317,12 @@ export function mergeMaps(base, local, remote) {
 }
 /** So nội dung, bỏ qua trạng thái thu/mở. */
 export function sameContent(a, b) {
-  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap])])); return JSON.stringify(r); };
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null])])); return JSON.stringify(r); };
   return s(a) === s(b);
 }
+
+/** Khóa của tệp ghi âm trong kho trên máy; nhánh sao chép dùng chung tệp. */
+export const fileKey = a => a.fk || a.id;
 
 /* ---------- Ôn ngắt quãng theo thang L0–L5 ---------- */
 export const today = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);

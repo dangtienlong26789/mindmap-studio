@@ -2,11 +2,11 @@
 let db;
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 export async function openStore() {
-  const r = indexedDB.open('mindmap-studio', 1);
+  const r = indexedDB.open('mindmap-studio', 2);
   r.onupgradeneeded = () => {
-    const d = r.result;
-    d.createObjectStore('kv'); d.createObjectStore('maps', { keyPath: 'id' }); d.createObjectStore('blobs');
-    d.createObjectStore('snaps', { keyPath: 'sid', autoIncrement: true }).createIndex('mapId', 'mapId');
+    const d = r.result, mk = (n, o) => d.objectStoreNames.contains(n) ? null : d.createObjectStore(n, o);
+    mk('kv'); mk('maps', { keyPath: 'id' }); mk('blobs'); mk('files');
+    mk('snaps', { keyPath: 'sid', autoIncrement: true })?.createIndex('mapId', 'mapId');
   };
   db = await req(r);
   navigator.storage?.persist?.().catch(() => {});
@@ -17,6 +17,11 @@ export const set = (k, v) => req(os('kv', 'readwrite').put(v, k));
 export const allMaps = () => req(os('maps').getAll());
 export const putMap = m => req(os('maps', 'readwrite').put(m));
 export const delMap = id => req(os('maps', 'readwrite').delete(id));
+// Ghi âm nằm ở "files" dạng Blob, chỉ đọc khi cần.
+export const putFile = (k, b) => req(os('files', 'readwrite').put(b, k));
+export const getFile = k => req(os('files').get(k));
+export const delFile = k => req(os('files', 'readwrite').delete(k));
+export const fileKeys = () => req(os('files').getAllKeys());
 export const putBlob = (id, d) => req(os('blobs', 'readwrite').put(d, id));
 export async function allBlobs() {
   const s = os('blobs'), [k, v] = await Promise.all([req(s.getAllKeys()), req(s.getAll())]);

@@ -58,10 +58,10 @@ export async function list(query) {
 export const meta = id => call(`${API}/${id}?${q({ fields: FIELDS })}`).then(json);
 export const read = id => call(`${API}/${id}?${q({ alt: 'media' })}`).then(json);
 export const patch = (id, body, extra = {}) => call(`${API}/${id}?${q({ fields: FIELDS, ...extra })}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(json);
-export const mkdir = (name, parent) => call(`${API}?${q({ fields: FIELDS })}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, ...(parent && { parents: [parent] }) }) }).then(json);
+export const mkdir = (name, parent, appProperties) => call(`${API}?${q({ fields: FIELDS })}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, ...(appProperties && { appProperties }), ...(parent && { parents: [parent] }) }) }).then(json);
 /** Tải lên kiểu resumable: không vướng giới hạn 5 MB khi sơ đồ có nhiều ảnh. */
 export async function write(id, info, text, type = 'application/json') {
-  const body = new Blob([text], { type });
+  const body = text instanceof Blob ? text : new Blob([text], { type });
   const s = await call(`${UP}${id ? '/' + id : ''}?${q({ uploadType: 'resumable', fields: FIELDS })}`, {
     method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': type }, body: JSON.stringify(info),
   });
@@ -69,6 +69,7 @@ export async function write(id, info, text, type = 'application/json') {
   if (!loc) throw new Error('Drive không mở được phiên tải lên');
   return call(loc, { method: 'PUT', headers: { 'Content-Type': type }, body }, 1).then(json);
 }
+export const download = id => call(`${API}/${id}?${q({ alt: 'media' })}`).then(r => r.blob());
 export async function pickFolder(clientId) {
   await loadScript('https://apis.google.com/js/api.js');
   await new Promise(ok => gapi.load('picker', ok));
@@ -96,7 +97,7 @@ export async function syncAll(host, rootId) {
   const res = { down: 0, up: 0, merged: [], removed: [], skipped: [] };
 
   /* Thư mục */
-  const rf = files.filter(f => f.mimeType === FOLDER && f.id !== rootId && under(f));
+  const rf = files.filter(f => f.mimeType === FOLDER && f.id !== rootId && !f.appProperties?.mmFiles && under(f));
   const localOf = new Map(host.folders.filter(f => f.driveId).map(f => [f.driveId, f]));
   for (const f of rf) if (!localOf.has(f.id)) { const x = { id: f.id, driveId: f.id, name: f.name, parentId: null }; host.folders.push(x); localOf.set(f.id, x); }
   for (const f of rf) { const x = localOf.get(f.id); if (!x.dirty) { x.name = f.name; x.parentId = f.parents[0] === rootId ? null : localOf.get(f.parents[0])?.id ?? null; } }
@@ -180,6 +181,7 @@ export async function syncAll(host, rootId) {
       const m = await meta(rec.driveId);
       if (m.md5Checksum !== rec.md5) await pull(m, rec);
     }
+    await sendFiles(rec);
     const sent = structuredClone(rec.data), stamp = rec.stamp;
     const name = sent.root.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 120) + '.mindmap.json';
     let f;
@@ -192,6 +194,22 @@ export async function syncAll(host, rootId) {
     Object.assign(rec, { driveId: f.id, md5: f.md5Checksum, driveParent: f.parents?.[0] || parent, base: sent, moved: false });
     if (rec.stamp === stamp) rec.dirty = false;                   // có sửa trong lúc tải lên thì để vòng sau
     await writeCay(rec, sent); await host.saveMap(rec); res.up++;
+  }
+  /* Ghi âm: mỗi tệp một file riêng trên Drive, sơ đồ chỉ giữ đường dẫn. */
+  async function sendFiles(rec) {
+    const wait = []; C.walk(rec.data.root, n => (n.attachments || []).forEach(a => { if (a.pending) wait.push(C.fileKey(a)); }));
+    for (const k of new Set(wait)) {
+      let up = host.files[k];
+      if (!up) {
+        const blob = await host.getFile(k); if (!blob) continue;                  // tệp đang ở máy khác
+        let dir = files.find(f => f.appProperties?.mmFiles && f.parents?.[0] === rootId);
+        if (!dir) { dir = await mkdir('Ghi âm', rootId, { mmFiles: '1' }); files.push(dir); }
+        let name = 'Ghi âm'; C.walk(rec.data.root, n => (n.attachments || []).forEach(a => { if (C.fileKey(a) === k) name = a.name; }));
+        const f = await write(null, { name, parents: [dir.id], appProperties: { mmFile: k } }, blob, blob.type || 'application/octet-stream');
+        up = host.files[k] = { driveFile: f.id, url: `https://drive.google.com/file/d/${f.id}/view` }; await host.saveFiles();
+      }
+      C.walk(rec.data.root, n => (n.attachments || []).forEach(a => { if (a.pending && C.fileKey(a) === k) { delete a.pending; Object.assign(a, up); } }));
+    }
   }
   async function writeCay(rec, data = rec.data) {
     const f = await write(rec.cayId, { name: data.root.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 120) + '.cay.json', ...(!rec.cayId && { parents: [rec.driveParent], appProperties: { mapId: rec.id } }) }, JSON.stringify(C.lightMap(data)), 'text/plain')

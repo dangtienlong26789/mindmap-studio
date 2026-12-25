@@ -14,6 +14,7 @@ Trang sơ đồ tư duy cá nhân để học và ôn tập. Chạy hoàn toàn 
 ## Tệp trên Drive
 - `<tên>.mindmap.json`: sơ đồ đầy đủ, cùng định dạng với bản cũ (`schemaVersion` 1)
 - `<tên>.cay.json`: cây gọn không ảnh, có `revision`, KID và mã nhánh, để Claude đọc; trang tự ghi lại, không sửa tay
+- thư mục `Ghi âm`: mỗi bản ghi một tệp; sơ đồ chỉ giữ đường dẫn
 - `MindMap Studio - Tiến độ ôn tập.json`: mức nhớ và lịch ôn
 
 ## Khối nhập
