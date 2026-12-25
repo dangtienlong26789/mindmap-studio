@@ -1,0 +1,376 @@
+// Phần lõi: không đụng tới giao diện, chạy được cả trong Node để kiểm thử.
+export const uid = () => crypto.randomUUID();
+export const key = t => String(t ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+export const fold = t => key(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+export const safeUrl = u => /^https?:\/\//i.test(u || '') ? u : '';
+export const newNode = (title = '', notes = '') =>
+  ({ id: uid(), title, notes, color: null, collapsed: false, x: 0, y: 0, children: [] });
+export const newMap = title =>
+  ({ schemaVersion: 1, id: uid(), revision: 1, updatedAt: new Date().toISOString(), root: newNode(title), captureLog: [] });
+
+export function walk(node, fn, parent = null, path = []) {
+  fn(node, parent, path);
+  for (const c of node.children || []) walk(c, fn, node, [...path, c.title]);
+}
+export function index(root) {
+  const m = new Map();
+  walk(root, (node, parent, path) => m.set(node.id, { node, parent, path }));
+  return m;
+}
+export const count = root => { let n = 0; walk(root, () => n++); return n; };
+export const contains = (node, id) => node.id === id || (node.children || []).some(c => contains(c, id));
+
+/* ---------- Kiểm tra và tách ảnh khỏi sơ đồ ---------- */
+export function normalizeMap(d) {
+  if (!d || typeof d !== 'object' || !d.root || typeof d.root !== 'object') throw new Error('Tệp không phải sơ đồ MindMap Studio');
+  const seen = new Set();
+  walkRaw(d.root);
+  function walkRaw(n) {
+    if (typeof n.id !== 'string' || !n.id || seen.has(n.id)) n.id = uid();
+    seen.add(n.id);
+    n.title = String(n.title ?? ''); n.notes = String(n.notes ?? '');
+    n.color ??= null; n.collapsed = !!n.collapsed; n.x ??= 0; n.y ??= 0;
+    if (!Array.isArray(n.children)) n.children = [];
+    if (n.attachments !== undefined && !Array.isArray(n.attachments)) delete n.attachments;
+    n.children.forEach(walkRaw);
+  }
+  if (typeof d.id !== 'string' || !d.id) d.id = uid();
+  d.schemaVersion ??= 1; d.revision = Number(d.revision) || 1;
+  d.updatedAt ??= new Date().toISOString();
+  if (!Array.isArray(d.captureLog)) d.captureLog = [];
+  return d;
+}
+/** Tách phần nặng (data) của tệp đính kèm sang blobs, trả về sơ đồ nhẹ. */
+export function dehydrate(map, blobs) {
+  walk(map.root, n => (n.attachments || []).forEach(a => {
+    a.id ||= uid();
+    if (typeof a.data === 'string') { blobs.set(a.id, a.data); delete a.data; a.hasData = true; }
+  }));
+  return map;
+}
+export function hydrate(map, blobs) {
+  const m = structuredClone(map);
+  walk(m.root, n => (n.attachments || []).forEach(a => {
+    if (a.hasData) {
+      const d = blobs.get(a.id);
+      if (d === undefined) throw new Error(`Thiếu dữ liệu của tệp "${a.name}"`);
+      delete a.hasData; a.data = d;
+    }
+  }));
+  return m;
+}
+/** Bản cây gọn (không ảnh) để Claude đọc thẳng trên Drive. */
+export function lightMap(map) {
+  const m = structuredClone(map);
+  walk(m.root, n => {
+    delete n.x; delete n.y; delete n.collapsed; if (n.color == null) delete n.color;
+    const files = (n.attachments || []).filter(a => a.kind !== 'link').map(a => ({ kind: a.kind, name: a.name }));
+    delete n.attachments; if (files.length) n.files = files;
+  });
+  return { note: 'Bản cây gọn do MindMap Studio tự tạo, không có ảnh. Không sửa tệp này.', id: m.id, topic: m.root.title, revision: m.revision, updatedAt: m.updatedAt, root: m.root };
+}
+
+/* ---------- Ghi chú: tách phần người đọc và phần máy ---------- */
+const LINK = /\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/;
+export function splitNotes(notes) {
+  const out = { body: '', kid: '', sources: [], qa: [], meta: [] };
+  const body = [];
+  for (const line of String(notes || '').split('\n')) {
+    let m;
+    if ((m = line.match(/^\s*KID:\s*(\S+)/))) { out.kid ||= m[1]; out.meta.push(line); }
+    else if (/^\s*Nguồn:/.test(line) && (m = line.match(LINK))) { out.sources.push({ label: m[1], url: m[2] }); out.meta.push(line); }
+    else if ((m = line.match(/^\s*Hỏi:\s*(.+)/))) { out.qa.push({ q: m[1].trim(), a: '' }); out.meta.push(line); }
+    else if ((m = line.match(/^\s*Đáp:\s*(.+)/)) && out.qa.length) { const l = out.qa.at(-1); l.a += (l.a ? '\n' : '') + m[1].trim(); out.meta.push(line); }
+    else body.push(line);
+  }
+  out.body = body.join('\n').trim();
+  return out;
+}
+export const joinNotes = (body, meta) => [body.trim(), ...meta].filter(Boolean).join('\n');
+
+/* ---------- Đọc Markdown ---------- */
+export function parseCapture(text) {
+  const groups = [], warnings = [];
+  let g = null, stack = [], last = null, stray = 0;
+  const open = header => { g = { header, nodes: [] }; groups.push(g); stack = []; last = null; };
+  for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
+    const line = raw.replace(/\t/g, '  ');
+    if (!line.trim() || /^\s*(```|~~~)/.test(line)) continue;
+    let m = line.match(/<!--\s*MINDMAP_UPDATE_V1\s+(\{.*\})\s*-->/);
+    if (m) {
+      try { open(JSON.parse(m[1])); } catch { warnings.push('Một dòng định vị bị hỏng, nhóm đó cần chọn lại đích.'); open({ broken: true }); }
+      continue;
+    }
+    if (/^\s*<!--.*-->\s*$/.test(line)) continue;
+    if ((m = line.match(/^\s*>\s?(.*)$/))) {
+      if (last) last.notes += (last.notes ? '\n' : '') + m[1].trim(); else stray++;
+      continue;
+    }
+    let depth, title;
+    if ((m = line.match(/^(#{1,6})\s+(.+)$/))) { depth = m[1].length; title = m[2]; }
+    else if ((m = line.match(/^(\s*)(?:[-*+•]|\d+[.)])\s+(.+)$/))) { depth = 10 + m[1].length; title = m[2]; }
+    else { if (last) last.notes += (last.notes ? '\n' : '') + line.trim(); else stray++; continue; }
+    if (!g) open(null);
+    while (stack.length && stack.at(-1).depth >= depth) stack.pop();
+    last = { title: title.replace(/\*\*|__/g, '').trim(), notes: '', children: [] };
+    (stack.length ? stack.at(-1).node.children : g.nodes).push(last);
+    stack.push({ depth, node: last });
+  }
+  if (stray) warnings.push(`${stray} dòng chữ nằm ngoài nhánh đã được bỏ qua.`);
+  return { groups: groups.filter(x => x.nodes.length), warnings };
+}
+
+export function resolveTarget(map, header, fallbackId) {
+  const idx = index(map.root);
+  if (!header) return { id: idx.has(fallbackId) ? fallbackId : map.root.id, how: 'chosen' };
+  if (header.broken) return { id: null, how: 'missing' };
+  if (header.mapId && header.mapId !== map.id) return { id: null, how: 'othermap' };
+  const p = Array.isArray(header.targetPath) ? header.targetPath.map(String) : null;
+  const hit = idx.get(header.targetId);
+  if (hit) return { id: header.targetId, how: p && p.map(key).join('\n') !== hit.path.map(key).join('\n') ? 'moved' : 'exact' };
+  if (header.mode === 'root' || header.mode === 'base') return { id: map.root.id, how: 'path' };
+  if (p) {
+    const same = [...idx.values()].filter(e => e.path.map(key).join('\n') === p.map(key).join('\n'));
+    if (same.length === 1) return { id: same[0].node.id, how: 'path' };
+  }
+  return { id: null, how: 'missing' };
+}
+
+/** Áp nội dung vào BẢN SAO của sơ đồ; giao diện dùng bản sao để xem trước. */
+export function applyCapture(map, parsed, { targetId, policy = 'append', overrides = {} } = {}) {
+  const next = structuredClone(map), report = [], changes = [];
+  const idx = index(next.root), kids = new Map();
+  for (const { node } of idx.values()) { const k = splitNotes(node.notes).kid; if (k) kids.set(k, node); }
+  const pathOf = n => { const e = index(next.root).get(n.id); return e ? [next.root.title, ...e.path].join(' › ') : n.title; };
+  const groups = parsed.groups.map((g, i) => {
+    const r = overrides[i] ? { id: overrides[i], how: 'chosen' } : resolveTarget(next, g.header, targetId);
+    return { ...r, i, nodes: g.nodes, header: g.header };
+  });
+  const missing = groups.filter(g => !g.id || !idx.has(g.id));
+  const put = (parent, items, depth, gi) => {
+    for (const it of items) {
+      const inc = splitNotes(it.notes), warn = [];
+      let ex = parent.children.find(c => key(c.title) === key(it.title));
+      const owner = inc.kid && kids.get(inc.kid);
+      if (owner && owner !== ex) { warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
+      const added = !ex;
+      if (!ex) { ex = newNode(it.title); parent.children.push(ex); }
+      const old = splitNotes(ex.notes);
+      let body = old.body, note = false, corrected = 0;
+      if (inc.body && inc.body !== old.body) {
+        if (!old.body) { body = inc.body; note = true; }
+        else if (policy === 'append') {
+          const have = new Set(old.body.split('\n').map(key));
+          const extra = inc.body.split('\n').filter(l => !have.has(key(l)));
+          if (extra.length) { body = old.body + '\n' + extra.join('\n'); note = true; }
+        } else if (policy === 'replace') { body = inc.body; note = true; corrected = 1; }
+      }
+      const meta = [...old.meta], urls = new Set(old.sources.map(s => s.url));
+      if (inc.kid) {
+        if (!old.kid) { meta.unshift('KID: ' + inc.kid); kids.set(inc.kid, ex); }
+        else if (old.kid !== inc.kid) warn.push(`Nhánh này đã mang mã ${old.kid}, giữ mã cũ`);
+      }
+      let links = 0;
+      for (const s of inc.sources) {
+        if (!urls.has(s.url)) { urls.add(s.url); meta.push(`Nguồn: [${s.label}](${s.url})`); }
+        ex.attachments ||= [];
+        if (!ex.attachments.some(a => a.url === s.url)) { ex.attachments.push({ id: uid(), name: s.label || 'Đọc chi tiết', kind: 'link', url: s.url }); links++; }
+      }
+      if (ex.attachments && !ex.attachments.length) delete ex.attachments;
+      const asked = new Set(old.qa.map(q => key(q.q)));
+      for (const q of inc.qa) if (!asked.has(key(q.q))) { meta.push('Hỏi: ' + q.q); if (q.a) q.a.split('\n').forEach(a => meta.push('Đáp: ' + a)); note = true; }
+      ex.notes = joinNotes(body, meta);
+      const kind = added ? 'new' : note || links ? 'update' : 'same';
+      report.push({ id: ex.id, title: ex.title, depth, kind, note, corrected, links, warn, group: gi });
+      if (kind !== 'same') changes.push({ nodeId: ex.id, title: ex.title, added, note, corrected, links });
+      put(ex, it.children, depth + 1, gi);
+    }
+  };
+  for (const g of groups) {
+    if (missing.includes(g)) continue;
+    const t = idx.get(g.id).node;
+    let items = g.nodes;
+    // Bỏ lớp vỏ khi nội dung dán lặp lại đúng tên nút đích.
+    if (items.length === 1 && key(items[0].title) === key(t.title) && items[0].children.length) items = items[0].children;
+    put(t, items, 0, g.i);
+  }
+  return { next, report, changes, groups, missing };
+}
+export function hashText(s) {
+  let a = 0x811c9dc5, b = 0x1000193;
+  for (let i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 0x01000193); b = Math.imul(b ^ s.charCodeAt(i), 0x5bd1e995); }
+  return 'v2:' + [a, b].map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/* ---------- Xuất ---------- */
+/** Dữ liệu "vị trí nhánh", khớp với so_do.py. Có branchId thì chỉ lấy nhánh đó và các cha. */
+export function positions(map, branchId) {
+  const targets = [], idx = index(map.root);
+  const b = branchId && idx.get(branchId);
+  for (const { node, path } of idx.values()) {
+    if (b && !contains(b.node, node.id) && !contains(node, branchId)) continue;
+    const kid = splitNotes(node.notes).kid;
+    targets.push({ targetId: node.id, targetPath: path, ...(kid && { kid }) });
+  }
+  return { mapId: map.id, topic: map.root.title, revision: map.revision, ...(b && { selectedId: branchId, selectedPath: b.path }), targets };
+}
+export function toMarkdown(node, depth = 0) {
+  const pad = '  '.repeat(depth);
+  const out = [`${pad}- ${node.title}`];
+  for (const l of node.notes.split('\n')) if (l.trim()) out.push(`${pad}  > ${l}`);
+  const known = new Set(splitNotes(node.notes).sources.map(s => s.url));
+  for (const a of node.attachments || []) if (a.kind === 'link' && a.url && !known.has(a.url)) out.push(`${pad}  > Nguồn: [${a.name}](${a.url})`);
+  for (const c of node.children) out.push(toMarkdown(c, depth + 1));
+  return out.join('\n');
+}
+
+/* ---------- Bố cục ---------- */
+export function layout(root, size, { both = false, gapX = 54, gapY = 14 } = {}) {
+  const pos = new Map(), H = new Map();
+  const kids = n => n.collapsed && n !== root ? [] : n.children;
+  const h = n => {
+    const ks = kids(n), own = size(n.id).h;
+    const v = Math.max(own, ks.reduce((s, c) => s + h(c), 0) + Math.max(0, ks.length - 1) * gapY);
+    H.set(n.id, v); return v;
+  };
+  h(root);
+  const stackH = l => l.reduce((s, c) => s + H.get(c.id), 0) + Math.max(0, l.length - 1) * gapY;
+  const place = (list, px, cy, side) => {
+    let y = cy - stackH(list) / 2;
+    for (const c of list) {
+      const s = size(c.id), hh = H.get(c.id), mid = y + hh / 2;
+      const x = side > 0 ? px + gapX : px - gapX - s.w;
+      pos.set(c.id, { x, y: mid - s.h / 2, w: s.w, h: s.h, side });
+      place(kids(c), side > 0 ? x + s.w : x, mid, side);
+      y += hh + gapY;
+    }
+  };
+  const r = size(root.id), top = kids(root);
+  pos.set(root.id, { x: -r.w / 2, y: -r.h / 2, w: r.w, h: r.h, side: 1 });
+  let right = top, left = [];
+  if (both && top.length > 1) {
+    const half = stackH(top) / 2; let acc = 0, i = 0;
+    while (i < top.length - 1 && (i === 0 || acc + H.get(top[i].id) / 2 < half)) acc += H.get(top[i++].id) + gapY;
+    right = top.slice(0, i); left = top.slice(i);
+  }
+  place(right, r.w / 2, 0, 1); place(left, -r.w / 2, 0, -1);
+  return pos;
+}
+
+/* ---------- Gộp ba chiều: bản gốc chung, bản trên máy, bản Drive ---------- */
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export function mergeMaps(base, local, remote) {
+  if (!base && remote.revision > local.revision) { const r = mergeMaps({ root: { ...local.root, id: '', children: [] } }, remote, local); return r; }
+  const flat = m => { const o = new Map(); if (m) walk(m.root, (n, p) => o.set(n.id, { n, p: p?.id ?? null, order: n.children.map(c => c.id) })); return o; };
+  const B = flat(base), L = flat(local), R = flat(remote), out = new Map(), notes = [];
+  const lr = local.root.id;
+  const touched = (X, id) => { const x = X.get(id), b = B.get(id); return !b || x.p !== b.p || ['title', 'notes', 'color', 'attachments'].some(f => !same(x.n[f], b.n[f])); };
+  const liveUnder = (X, Y, id) => touched(X, id) || X.get(id).order.some(c => (!Y.has(c) || touched(X, c)) && liveUnder(X, Y, c));
+  for (const id of new Set([...L.keys(), ...R.keys()])) {
+    const l = L.get(id), r = R.get(id), b = B.get(id);
+    if (!l || !r) {
+      const X = l ? L : R, Y = l ? R : L, x = l || r;
+      if (b && id !== lr && !liveUnder(X, Y, id)) continue;       // bên kia đã xóa, bên này không đụng tới
+      if (b) notes.push({ id, title: x.n.title, why: 'Một bên xóa, bên kia đã sửa: giữ lại' });
+      out.set(id, { ...structuredClone(x.n), children: [], p: x.p }); continue;
+    }
+    const n = { ...structuredClone(r.n), ...structuredClone(l.n), children: [], p: l.p };
+    const pick = (f, lv, rv, bv) => !b ? (same(lv, rv) ? [lv] : [lv, true]) : same(lv, bv) ? [rv] : same(rv, bv) || same(lv, rv) ? [lv] : [lv, true];
+    const [title, ct] = pick('title', l.n.title, r.n.title, b?.n.title); n.title = title;
+    if (ct) notes.push({ id, title, why: `Tên khác nhau, bản kia là "${r.n.title}"` });
+    const [nt, cn] = pick('notes', l.n.notes, r.n.notes, b?.n.notes); n.notes = nt;
+    if (cn) {
+      const a = splitNotes(l.n.notes), c = splitNotes(r.n.notes), have = new Set(a.body.split('\n').map(key)), hm = new Set(a.meta);
+      n.notes = joinNotes([a.body, ...c.body.split('\n').filter(x => !have.has(key(x)))].filter(Boolean).join('\n'), [...a.meta, ...c.meta.filter(x => !hm.has(x) && !(a.kid && /^\s*KID:/.test(x)))]);
+      notes.push({ id, title, why: 'Ghi chú sửa ở cả hai nơi: đã ghép cả hai' });
+    }
+    n.color = pick('color', l.n.color, r.n.color, b?.n.color)[0];
+    const [p, cp] = pick('p', l.p, r.p, b?.p); n.p = p;
+    if (cp) notes.push({ id, title, why: 'Nhánh được chuyển đến hai chỗ khác nhau: giữ vị trí của máy này' });
+    const la = l.n.attachments || [], ra = r.n.attachments || [], ba = new Set((b?.n.attachments || []).map(a => a.id));
+    const li = new Set(la.map(a => a.id)), ri = new Set(ra.map(a => a.id));
+    const baseAtt = new Map((b?.n.attachments || []).map(a => [a.id, a])), rm = new Map(ra.map(a => [a.id, a]));
+    const att = [...la.filter(a => ri.has(a.id) || !ba.has(a.id)).map(a => rm.has(a.id) && same(a, baseAtt.get(a.id)) ? rm.get(a.id) : a), ...ra.filter(a => !li.has(a.id) && !ba.has(a.id))];
+    if (att.length) n.attachments = structuredClone(att); else delete n.attachments;
+    out.set(id, n);
+  }
+  const root = out.get(lr); root.p = null;
+  for (const n of out.values()) if (n !== root) {               // cha đã bị xóa hoặc tạo vòng lặp: đưa về gốc
+    const seen = new Set([n.id]); let q = n;
+    while (q !== root) { const up = out.get(q.p); if (!up || seen.has(up.id)) { n.p = q === n || seen.has(up?.id) ? lr : n.p; if (!up && q !== n) q.p = lr; break; } seen.add(up.id); q = up; }
+  }
+  for (const n of out.values()) {
+    const want = [...out.values()].filter(c => c !== root && c.p === n.id).map(c => c.id), ws = new Set(want);
+    const lo = L.get(n.id)?.order || [], ro = R.get(n.id)?.order || [], bo = B.get(n.id)?.order;
+    const [first, second] = bo && same(lo, bo) ? [ro, lo] : [lo, ro];
+    const res = first.filter(i => ws.has(i));
+    for (const src of [second, want]) src.forEach((id, i) => {
+      if (!ws.has(id) || res.includes(id)) return;
+      const prev = src.slice(0, i).reverse().find(x => res.includes(x));
+      res.splice(prev ? res.indexOf(prev) + 1 : src === want ? res.length : 0, 0, id);
+    });
+    n.children = res.map(i => out.get(i));
+  }
+  for (const n of out.values()) delete n.p;
+  const log = new Map([...(remote.captureLog || []), ...(local.captureLog || [])].map(c => [c.id, c]));
+  return { map: { ...remote, ...local, id: local.id, root, revision: Math.max(local.revision, remote.revision) + 1, updatedAt: new Date().toISOString(), captureLog: [...log.values()].sort((a, b) => a.at < b.at ? -1 : 1) }, notes };
+}
+/** So nội dung, bỏ qua trạng thái thu/mở. */
+export function sameContent(a, b) {
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap])])); return JSON.stringify(r); };
+  return s(a) === s(b);
+}
+
+/* ---------- Ôn ngắt quãng theo thang L0–L5 ---------- */
+export const today = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+export const addDays = (s, n) => new Date(Date.parse(s + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+export const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+const GAP = { 1: [1], 2: [1, 2, 3], 3: [3, 5, 7], 4: [7, 10, 14], 5: [30, 60, 90] };
+/** g: 1 không nhớ · 2 nhớ một phần · 3 tự giải thích đúng · 4 vận dụng được */
+export function grade(rec, g, day = today()) {
+  const r = rec ? structuredClone(rec) : { lv: 0, run: 0, miss: 0, h: [] };
+  if (r.last === day) {                       // vừa xem đáp án hôm nay: chỉ có thể hạ, không nâng
+    if (g < r.lv) { if (g === 1) r.miss++; if (g < 3) delete r.l4; r.lv = g; r.run = 0; r.due = addDays(day, 1); }
+    r.at = Date.now(); return r;
+  }
+  let lv = g;
+  if (g < 3) delete r.l4;
+  if (g === 1) r.miss++;
+  if (g === 4) { r.l4 ||= day; if (daysBetween(r.l4, day) >= 30) lv = 5; }
+  r.run = lv === r.lv ? r.run + 1 : 0; r.lv = lv;
+  r.due = addDays(day, GAP[lv][Math.min(r.run, GAP[lv].length - 1)]);
+  r.last = day; r.first ||= day; r.at = Date.now();
+  r.h.push([day, g]); if (r.h.length > 60) r.h.shift();
+  return r;
+}
+/** Thẻ ôn: ý có ghi chú hoặc câu hỏi; hoặc nhánh có từ 2 ý con để kể lại. */
+export function cardsOf(map, fromId) {
+  const out = [], start = fromId ? index(map.root).get(fromId) : null;
+  walk(map.root, (n, p, path) => {
+    if (start && !contains(start.node, n.id)) return;
+    const s = splitNotes(n.notes);
+    const type = s.qa.length ? 'qa' : s.body ? 'explain' : n.children.length > 1 && p ? 'list' : '';
+    if (type) out.push({ id: n.id, mapId: map.id, type, node: n, path: path.slice(0, -1), notes: s, topic: map.root.title });
+  });
+  return out;
+}
+export function queue(cards, prog, { day = today(), fresh = 10, extra = false } = {}) {
+  const due = [], neu = [], rest = []; let started = 0;
+  for (const r of Object.values(prog)) if (r.first === day) started++;
+  for (const c of cards) { const r = prog[c.id]; if (!r?.lv) neu.push(c); else if (r.due <= day) due.push(c); else rest.push(c); }
+  const mix = c => hashText(c.id + day);
+  due.sort((a, b) => { const x = prog[a.id], y = prog[b.id]; return x.lv - y.lv || y.miss - x.miss || (mix(a) < mix(b) ? -1 : 1); });
+  const n = neu.slice(0, extra ? fresh : Math.max(0, fresh - started));
+  if (extra && !due.length && !n.length) rest.sort((a, b) => prog[a.id].lv - prog[b.id].lv || (prog[a.id].due < prog[b.id].due ? -1 : 1));
+  return { due, fresh: n, waiting: neu.length - n.length, list: [...due, ...n, ...(extra && !due.length && !n.length ? rest.slice(0, 15) : [])] };
+}
+export function mergeProgress(a, b) {
+  const o = { ...a };
+  for (const [id, r] of Object.entries(b || {})) {
+    const m = o[id];
+    if (!m) { o[id] = r; continue; }
+    const win = (r.at || 0) > (m.at || 0) ? r : m, h = new Map([...(m.h || []), ...(r.h || [])].map(x => [x.join(), x]));
+    o[id] = { ...win, miss: Math.max(m.miss || 0, r.miss || 0), first: [m.first, r.first].filter(Boolean).sort()[0], h: [...h.values()].sort((x, y) => x[0] < y[0] ? -1 : 1) };
+  }
+  return o;
+}

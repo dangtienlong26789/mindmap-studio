@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as C from '../core.js';
+
+const N = (id, title, notes = '', children = []) => ({ ...C.newNode(title, notes), id, children });
+const M = () => ({ ...C.newMap('GỐC'), id: 'm', revision: 5, root: N('r', 'GỐC', '', [
+  N('a', 'Cơ chế', '', [N('a1', 'Oxy dao động', 'Co mạch\nKID: T-1'), N('a2', 'ROS')]), N('b', 'Chẩn đoán')]) });
+const find = (m, id) => C.index(m.root).get(id);
+const block = (t, p, body, extra = {}) => `<!-- MINDMAP_UPDATE_V1 ${JSON.stringify({ mapId: 'm', revision: 5, mode: 'append', targetId: t, targetPath: p, ...extra })} -->\n${body}`;
+
+test('nhập nhiều nhóm vào đúng nhánh, gộp ghi chú, thêm link', () => {
+  const txt = '```markdown\n' + block('a', ['Cơ chế'], '- oxy  dao động\n  > Tái tưới máu\n  > KID: T-1\n  > Nguồn: [Buổi 02](https://x.y/a#b)\n  - Ý con\n    > Hỏi: Vì sao?\n    > Đáp: Do co mạch') + '\n' + block('b', ['Chẩn đoán'], '- HA ≥ 140/90') + '\n```';
+  const r = C.applyCapture(M(), C.parseCapture(txt));
+  assert.equal(r.missing.length, 0);
+  const a1 = find(r.next, 'a1').node;
+  assert.equal(C.splitNotes(a1.notes).body, 'Co mạch\nTái tưới máu');
+  assert.equal(a1.attachments[0].url, 'https://x.y/a#b');
+  assert.equal(C.splitNotes(a1.children[0].notes).qa[0].a, 'Do co mạch');
+  assert.equal(find(r.next, 'b').node.children[0].title, 'HA ≥ 140/90');
+  const again = C.applyCapture(r.next, C.parseCapture(txt));
+  assert.equal(again.changes.length, 0, 'nhập lại không tạo trùng');
+});
+test('đích đã đổi tên vẫn nhận theo mã; mất đích thì yêu cầu chọn; sai sơ đồ thì báo', () => {
+  const m = M(); find(m, 'a').node.title = 'Bệnh sinh';
+  assert.equal(C.resolveTarget(m, { targetId: 'a', targetPath: ['Cơ chế'] }).how, 'moved');
+  assert.equal(C.resolveTarget(m, { targetId: 'zz', targetPath: ['Không có'] }).id, null);
+  assert.equal(C.resolveTarget(m, { mapId: 'khác', targetId: 'a' }).how, 'othermap');
+  assert.equal(C.applyCapture(m, C.parseCapture(block('zz', ['Không'], '- x'))).missing.length, 1);
+});
+test('KID đã có ở chỗ khác thì bổ sung tại chỗ cũ', () => {
+  const r = C.applyCapture(M(), C.parseCapture(block('b', ['Chẩn đoán'], '- Tên khác\n  > thêm\n  > KID: T-1')));
+  assert.equal(find(r.next, 'b').node.children.length, 0);
+  assert.match(find(r.next, 'a1').node.notes, /thêm/);
+  assert.equal(r.report[0].warn.length, 1);
+});
+test('Markdown có tiêu đề # và vỏ trùng tên gốc', () => {
+  const r = C.applyCapture(M(), C.parseCapture('# Gốc\n## Xử trí\n- Magie sulfat\n  - Liều'));
+  const x = r.next.root.children.at(-1);
+  assert.equal(x.title, 'Xử trí'); assert.equal(x.children[0].children[0].title, 'Liều');
+});
+test('tách và ghép ảnh giữ nguyên dữ liệu', () => {
+  const m = M(); m.root.attachments = [{ id: 'i', kind: 'image', name: 'x', data: 'data:abc', size: 3 }];
+  const orig = structuredClone(m), blobs = new Map();
+  assert.deepEqual(C.hydrate(C.dehydrate(m, blobs), blobs), orig);
+  assert.throws(() => C.hydrate(m, new Map()));
+});
+test('vị trí nhánh: đủ cha cho so_do.py', () => {
+  const p = C.positions(M(), 'a1');
+  assert.deepEqual(p.targets.map(t => t.targetId), ['r', 'a', 'a1']);
+  assert.equal(C.positions(M()).targets.length, 5);
+});
+test('gộp: hai máy sửa hai chỗ khác nhau, không mất gì', () => {
+  const b = M(), l = M(), r = M();
+  find(l, 'a').node.children.push(N('l1', 'Mới ở Mac')); find(l, 'b').node.title = 'Chẩn đoán xác định';
+  find(r, 'a').node.children.unshift(N('r1', 'Mới ở iPhone')); find(r, 'a2').node.notes = 'ghi chú';
+  const { map, notes } = C.mergeMaps(b, l, r);
+  assert.deepEqual(find(map, 'a').node.children.map(c => c.id), ['r1', 'a1', 'a2', 'l1']);
+  assert.equal(find(map, 'b').node.title, 'Chẩn đoán xác định'); assert.equal(find(map, 'a2').node.notes, 'ghi chú');
+  assert.equal(notes.length, 0); assert.equal(map.revision, 6);
+});
+test('gộp: ghi chú sửa hai nơi được ghép; xóa được tôn trọng; xóa gặp sửa thì giữ', () => {
+  const b = M(), l = M(), r = M();
+  find(l, 'a1').node.notes = 'Máy\nKID: T-1'; find(r, 'a1').node.notes = 'Drive\nKID: T-1';
+  l.root.children.pop();                                   // máy xóa b, Drive không đụng
+  let x = C.mergeMaps(b, l, r);
+  assert.equal(find(x.map, 'a1').node.notes, 'Máy\nDrive\nKID: T-1'); assert.ok(!find(x.map, 'b'));
+  find(r, 'b').node.children.push(N('b1', 'Thêm ở Drive'));
+  x = C.mergeMaps(b, l, r); assert.ok(find(x.map, 'b1')); 
+});
+test('gộp: chuyển nhánh chéo nhau không tạo vòng lặp, không mất nút', () => {
+  const b = M(), l = M(), r = M();
+  const mv = (m, id, to) => { const e = find(m, id); e.parent.children = e.parent.children.filter(c => c.id !== id); find(m, to).node.children.push(e.node); };
+  mv(l, 'a', 'b'); mv(r, 'b', 'a');
+  const { map } = C.mergeMaps(b, l, r);
+  assert.equal(C.count(map.root), 5);
+});
+test('gộp không có bản gốc: giữ hợp của hai bên', () => {
+  const l = M(), r = M(); r.revision = 9; find(r, 'b').node.children.push(N('z', 'Z')); find(l, 'b').node.children.push(N('y', 'Y'));
+  const { map } = C.mergeMaps(null, l, r); assert.ok(find(map, 'z') && find(map, 'y'));
+});
+test('lịch ôn theo thang L', () => {
+  let r = C.grade(null, 1, '2026-12-01'); assert.deepEqual([r.lv, r.due, r.miss], [1, '2026-12-02', 1]);
+  r = C.grade(r, 4, '2026-12-01'); assert.equal(r.lv, 1, 'cùng ngày không nâng mức');
+  r = C.grade(r, 3, '2026-12-02'); assert.equal(r.due, '2026-12-05');
+  r = C.grade(r, 4, '2026-12-05'); assert.deepEqual([r.lv, r.due], [4, '2026-12-12']);
+  r = C.grade(r, 4, '2026-12-12'); assert.equal(r.lv, 4);
+  r = C.grade(r, 4, '2027-01-05'); assert.deepEqual([r.lv, r.due], [5, '2027-02-04']);
+  r = C.grade(r, 1, '2027-02-04'); assert.equal(r.lv, 1); assert.ok(!r.l4);
+});
+test('thẻ ôn và hàng đợi có giới hạn thẻ mới', () => {
+  const cards = C.cardsOf(M()); assert.deepEqual(cards.map(c => [c.id, c.type]), [['a', 'list'], ['a1', 'explain']]);
+  assert.equal(C.queue(cards, {}, { fresh: 1 }).list.length, 1);
+  const p = { a: C.grade(null, 1, '2020-01-01') }; assert.equal(C.queue(cards, p, { fresh: 0 }).due.length, 1);
+  const m = C.mergeProgress(p, { a: { ...p.a, at: p.a.at + 1, lv: 3, h: [['2020-01-02', 3]] } });
+  assert.equal(m.a.lv, 3); assert.equal(m.a.h.length, 2);
+});
+test('bố cục: không chồng nhau, hai bên cân', () => {
+  const m = M(), pos = C.layout(m.root, () => ({ w: 100, h: 40 }), { both: true }), a = [...pos.values()];
+  assert.equal(a.length, 5); assert.ok(pos.get('b').x < pos.get('r').x);
+  for (const p of a) for (const q of a) if (p !== q) assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y);
+});

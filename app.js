@@ -1,0 +1,603 @@
+import * as C from './core.js';
+import * as DB from './store.js';
+import * as G from './drive.js';
+
+const $ = s => document.querySelector(s), body = document.body, touch = matchMedia('(hover:none)').matches;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const PAL = { 'Xanh dương': '#4f93e6', 'Xanh ngọc': '#24a68a', Cam: '#dd8f35', Tím: '#9a70d8', Hồng: '#d95f8e', 'Xanh lá': '#7f9f3a', Đỏ: '#d95b50', 'Xanh trời': '#39a5c4' }, HEX = Object.values(PAL);
+const LV = { 0: 'Chưa ôn', 1: 'Chưa nhớ', 2: 'Nhớ một phần', 3: 'Tự giải thích được', 4: 'Vận dụng được', 5: 'Nhớ bền' };
+const lvb = n => `<span class="lvb" style="--c:var(${n ? '--l' + n : '--line'})">L${n || 0}</span>`;
+
+const S = { maps: new Map(), folders: [], blobs: new Map(), prog: {}, cur: null, sel: [], view: { x: 0, y: 0, k: 1 }, focus: null, undo: [], redo: [], mode: 'map', clip: null, reveal: new Set(), pos: new Map(),
+  prefs: { both: false, notes: true, levels: true, hide: false, fresh: 10, closed: {}, clientId: '', root: null, email: '', auto: true, last: 0 } };
+const rec = () => S.maps.get(S.cur), root = () => rec()?.data.root;
+const live = () => [...S.maps.values()].filter(r => !r.deleted);
+const node = id => { let r = null; if (root()) C.walk(root(), n => { if (n.id === id) r = n; }); return r; };
+const at = id => C.index(root()).get(id);
+const primary = () => S.sel.at(-1);
+const savePrefs = () => DB.set('prefs', S.prefs);
+
+/* ---------- Thông báo, hộp thoại, menu ---------- */
+function toast(msg, act, fn, ms = 5000) {
+  const d = document.createElement('div'); d.append(Object.assign(document.createElement('span'), { textContent: msg }));
+  if (act) { const b = Object.assign(document.createElement('button'), { textContent: act }); b.onclick = () => { d.remove(); fn(); }; d.append(b); }
+  while ($('#toast').children.length > 1) $('#toast').firstChild.remove();
+  $('#toast').append(d); setTimeout(() => d.remove(), act ? ms + 3000 : ms);
+}
+function dialog(title, html, wide = false) {
+  const d = $('#dlg'); d.className = wide ? 'wide' : '';
+  d.innerHTML = `<div class="dh"><h2>${esc(title)}</h2><button class="ic" data-act="close" aria-label="Đóng">✕</button></div><div class="db">${html}</div>`;
+  if (!d.open) d.showModal(); return d;
+}
+const close = () => { if ($('#dlg').open) $('#dlg').close(); };
+$('#dlg').addEventListener('close', () => { $('#dlg').innerHTML = ''; });
+function ask(title, value = '', ok = 'Lưu') {
+  return new Promise(res => {
+    const d = dialog(title, `<form method="dialog"><input id="askv" aria-label="${esc(title)}" value="${esc(value)}" autocomplete="off"><div class="df" style="margin-top:14px"><button type="button" data-act="close">Hủy</button><button class="p">${ok}</button></div></form>`);
+    let v = null; $('#askv').select(); d.querySelector('form').onsubmit = e => { e.preventDefault(); v = $('#askv').value.trim(); close(); };
+    d.addEventListener('close', () => res(v), { once: true });
+  });
+}
+function confirmBox(title, text, ok) {
+  return new Promise(res => {
+    const d = dialog(title, `<p>${esc(text)}</p><div class="df"><button data-act="close">Hủy</button><button class="p" id="yes">${esc(ok)}</button></div>`);
+    let v = false; $('#yes').onclick = () => { v = true; close(); }; d.addEventListener('close', () => res(v), { once: true });
+  });
+}
+function menu(x, y, items) {
+  const p = $('#pop'); p.innerHTML = items.map((it, i) => it ? `<button data-i="${i}" class="${it[3] || ''}"><span>${esc(it[0])}</span>${it[2] ? `<kbd>${it[2]}</kbd>` : ''}</button>` : '<hr>').join('');
+  p.hidden = false; p.style.left = Math.max(8, Math.min(x, innerWidth - p.offsetWidth - 8)) + 'px'; p.style.top = Math.max(8, Math.min(y, innerHeight - p.offsetHeight - 8)) + 'px';
+  p.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { p.hidden = true; items[b.dataset.i][1](); } };
+}
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); toast(msg); }
+  catch { dialog('Sao chép thủ công', `<p>Trình duyệt không cho tự sao chép. Chọn hết nội dung dưới đây rồi chép.</p><textarea rows="12" id="man" readonly>${esc(text)}</textarea>`); $('#man').select(); }
+}
+function download(name, data, type) {
+  const u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })), a = Object.assign(document.createElement('a'), { href: u, download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(u), 9000);
+}
+
+/* ---------- Lưu và hoàn tác ---------- */
+let saveT, syncT; const pending = new Set();
+function touchRec(r, dirty = true) {
+  if (dirty) { r.dirty = true; r.stamp = (r.stamp || 0) + 1; r.data.revision++; r.data.updatedAt = new Date().toISOString(); }
+  pending.add(r); clearTimeout(saveT); saveT = setTimeout(flush, 250); setSync();
+  if (dirty) soon();
+}
+async function flush() {
+  clearTimeout(saveT); const l = [...pending]; pending.clear();
+  try { for (const r of l) if (S.maps.has(r.id)) await DB.putMap(r); }
+  catch (e) { l.forEach(r => pending.add(r)); toast('Không lưu được vào trình duyệt: ' + e.message + '. Hãy xuất file sao lưu.'); }
+}
+const soon = (ms = 12000) => { clearTimeout(syncT); if (S.prefs.auto && S.prefs.root) syncT = setTimeout(() => sync(), ms); };
+function edit(fn) {
+  const r = rec(); if (!r) return;
+  const before = JSON.stringify(r.data.root), sel = [...S.sel]; const out = fn(r.data.root);
+  if (JSON.stringify(r.data.root) === before) { draw(); return out; }
+  S.undo.push([before, sel]); if (S.undo.length > 120) S.undo.shift(); S.redo = [];
+  touchRec(r); draw(); return out;
+}
+function step(from, to) {
+  if (!from.length) return; const r = rec(), [t, sel] = from.pop();
+  to.push([JSON.stringify(r.data.root), [...S.sel]]); r.data.root = JSON.parse(t); S.sel = sel.filter(id => node(id)); if (!S.sel.length) S.sel = [r.data.root.id];
+  if (S.focus && !node(S.focus)) S.focus = null; touchRec(r); draw();
+}
+
+/* ---------- Vẽ sơ đồ ---------- */
+const els = new Map(); let sigs = new Map();
+const colorOf = (() => { const ok = c => typeof c === 'string' && CSS.supports('color', c) ? c : null; return (n, up, i, d) => ok(n.color) || (d === 1 ? HEX[i % HEX.length] : up); })();
+const viewRoot = () => (S.focus && node(S.focus)) || root();
+function visible() {
+  const out = []; const vr = viewRoot(); if (!vr) return out;
+  let c0 = null; const chain = at(vr.id); if (vr !== root()) { let n = vr; const ups = []; for (let e = chain; e.parent; e = at(e.parent.id)) ups.unshift(e.node); c0 = '#24a68a'; ups.forEach((u, i) => { c0 = colorOf(u, c0, root().children.indexOf(u), i + 1); }); }
+  const base = chain.path.length;
+  (function go(n, d, c, p, covered) {
+    out.push({ n, d, c, p, cov: covered });
+    if (!n.collapsed || n === vr) n.children.forEach((k, i) => go(k, d + 1, colorOf(k, c, i, d + 1), n, covered || d + 1 > base + 1));
+  })(vr, base, c0 || '#24a68a', null, false);
+  return out;
+}
+function nodeHTML(v) {
+  const { n, d } = v, s = C.splitNotes(n.notes), im = (n.attachments || []).filter(a => a.kind === 'image' && a.showOnMap !== false), at = n.attachments || [];
+  const links = at.filter(a => a.kind === 'link').length, other = at.length - links - im.length, r = S.prog[n.id];
+  return `<div class="t">${esc(n.title)}</div>${im.map(a => S.blobs.has(a.id) ? `<img src="${esc(S.blobs.get(a.id))}" alt="${esc(a.name)}" draggable="false">` : '').join('')}`
+    + (s.body && S.prefs.notes ? `<div class="nt">${esc(s.body.length > 170 ? s.body.slice(0, 165) + '…' : s.body)}</div>` : '')
+    + (links || other || (s.body && !S.prefs.notes) ? `<div class="bd">${s.body && !S.prefs.notes ? '✎' : ''}${links ? `<button data-act="openlink" title="Mở tài liệu gốc">↗ ${links > 1 ? links + ' tài liệu' : 'Tài liệu'}</button>` : ''}${other ? `<span>▤ ${other}</span>` : ''}</div>` : '')
+    + (S.prefs.levels && r?.lv ? `<i class="lv" style="background:var(--l${r.lv})" title="L${r.lv} · ${LV[r.lv]}"></i>` : '')
+    + (n.children.length && n !== viewRoot() ? `<button class="f ${n.collapsed ? '' : 'open'}" data-act="fold" aria-label="${n.collapsed ? 'Mở' : 'Thu'} nhánh">${n.collapsed ? C.count(n) - 1 : '−'}</button>` : '');
+}
+let editing = null;
+function draw(keep = true) {
+  const r = rec(); $('#title').textContent = r ? r.data.root.title : 'MindMap Studio';
+  if (!r) { els.forEach(e => e.remove()); els.clear(); sigs.clear(); $('#wires').innerHTML = ''; drawInfo(); return; }
+  const vs = visible(), live = new Set(vs.map(v => v.n.id)), host = $('#nodes'), old = S.pos, anchor = keep && primary() && old.get(primary());
+  for (const [id, e] of els) if (!live.has(id)) { e.remove(); els.delete(id); sigs.delete(id); }
+  for (const v of vs) {
+    let e = els.get(v.n.id); if (!e) { e = document.createElement('div'); e.dataset.id = v.n.id; els.set(v.n.id, e); host.append(e); }
+    const cls = `n d${Math.min(v.d, 2)}${S.sel.includes(v.n.id) ? ' sel' : ''}${v.cov && !S.reveal.has(v.n.id) ? ' cov' : ''}`; if (e.className !== cls) e.className = cls;
+    e.style.setProperty('--c', v.c);
+    if (editing?.id === v.n.id) continue;
+    const h = nodeHTML(v); if (sigs.get(v.n.id) !== h) { e.innerHTML = h; sigs.set(v.n.id, h); }
+  }
+  $('#board').classList.toggle('hide', S.prefs.hide);
+  relayout(vs, anchor); drawBar(); drawInfo();
+}
+function relayout(vs = visible(), anchor) {
+  const size = new Map(vs.map(v => { const e = els.get(v.n.id); return [v.n.id, { w: e.offsetWidth, h: e.offsetHeight }]; }));
+  S.pos = C.layout(viewRoot(), id => size.get(id), { both: S.prefs.both });
+  const now = anchor && S.pos.get(primary());
+  if (now) { S.view.x += (anchor.x - now.x) * S.view.k; S.view.y += (anchor.y - now.y) * S.view.k; apply(); }
+  let d = '';
+  for (const v of vs) {
+    const p = S.pos.get(v.n.id), e = els.get(v.n.id); e.style.transform = `translate(${p.x}px,${p.y}px)`; e.classList.toggle('left', p.side < 0);
+    if (!v.p) continue; const q = S.pos.get(v.p.id), y1 = q.y + q.h / 2, y2 = p.y + p.h / 2, x1 = p.side > 0 ? q.x + q.w : q.x, x2 = p.side > 0 ? p.x : p.x + p.w, m = (x1 + x2) / 2;
+    d += `<path stroke="${esc(v.c)}" d="M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}"/>`;
+  }
+  $('#wires').innerHTML = d;
+}
+const apply = () => {
+  const { x, y, k } = S.view, b = $('#board'); $('#stage').style.transform = `translate(${x}px,${y}px) scale(${k})`;
+  const g = 26 * (k < .5 ? k * 2 : k); b.style.backgroundSize = `${g}px ${g}px`; b.style.backgroundPosition = `${x}px ${y}px`; $('#zv').textContent = Math.round(k * 100) + '%';
+};
+function zoomAt(k, cx, cy) {
+  const b = $('#board').getBoundingClientRect(); cx ??= b.width / 2; cy ??= b.height / 2; k = Math.max(.08, Math.min(3, k));
+  S.view.x = cx - (cx - S.view.x) * k / S.view.k; S.view.y = cy - (cy - S.view.y) * k / S.view.k; S.view.k = k; apply();
+}
+function fit() {
+  if (!S.pos.size) return; const b = $('#board').getBoundingClientRect(); let a = 1e9, t = 1e9, r = -1e9, m = -1e9;
+  for (const p of S.pos.values()) { a = Math.min(a, p.x); t = Math.min(t, p.y); r = Math.max(r, p.x + p.w); m = Math.max(m, p.y + p.h); }
+  const k = Math.max(.08, Math.min(1.1, (b.width - 60) / (r - a), (b.height - 60) / (m - t)));
+  S.view = { k, x: (b.width - (a + r) * k) / 2, y: (b.height - (t + m) * k) / 2 }; apply();
+}
+/** Khi mở sơ đồ: chữ phải đọc được. Quá lớn để vừa màn hình thì đặt chủ đề gốc ở mép trái. */
+function home() {
+  fit(); const min = innerWidth < 600 ? .7 : .8, p = S.pos.get(viewRoot()?.id); if (S.view.k >= min || !p) return;
+  const b = board.getBoundingClientRect(); S.view = { k: min, x: S.prefs.both ? b.width / 2 - (p.x + p.w / 2) * min : 28 - p.x * min, y: b.height / 2 - (p.y + p.h / 2) * min }; apply();
+}
+function show(id, center = false) {
+  const p = S.pos.get(id); if (!p) return; const b = $('#board').getBoundingClientRect(), { x, y, k } = S.view, l = p.x * k + x, t = p.y * k + y, w = p.w * k, h = p.h * k;
+  if (center) { S.view.x = b.width / 2 - (p.x + p.w / 2) * k; S.view.y = b.height / 2 - (p.y + p.h / 2) * k; }
+  else { S.view.x += l < 20 ? 20 - l : l + w > b.width - 24 ? b.width - 24 - l - w : 0; S.view.y += t < 20 ? 20 - t : t + h > b.height - 24 ? b.height - 24 - t - h : 0; }
+  apply();
+}
+function pick(id, add = false) { S.sel = add ? (S.sel.includes(id) && S.sel.length > 1 ? S.sel.filter(x => x !== id) : [...S.sel.filter(x => x !== id), id]) : [id]; draw(); }
+function goTo(mapId, id) {
+  if (mapId !== S.cur) openMap(mapId); setMode('map'); S.focus = null;
+  for (let e = at(id); e?.parent; e = at(e.parent.id)) e.parent.collapsed = false;
+  touchRec(rec(), false); S.sel = [node(id) ? id : root().id]; draw(false); if (S.view.k < .6) S.view.k = .9; show(primary(), true);
+}
+
+/* ---------- Thao tác trên nhánh ---------- */
+const clone = n => { const c = structuredClone(n); C.walk(c, x => { x.id = C.uid(); x.notes = x.notes.split('\n').filter(l => !/^\s*KID:/.test(l)).join('\n'); (x.attachments || []).forEach(a => { const o = a.id; a.id = C.uid(); if (a.hasData && S.blobs.has(o)) addBlob(a.id, S.blobs.get(o)); }); }); return c; };
+const addBlob = (id, d) => { S.blobs.set(id, d); return DB.putBlob(id, d); };
+function addChild(id = primary(), n = C.newNode(''), go = true) { if (!node(id)) return; edit(() => { const p = node(id); p.children.push(n); p.collapsed = false; }); S.sel = [n.id]; draw(); show(n.id); if (go) startEdit(n.id, true); }
+function addSibling(before = false) {
+  const e = at(primary()); if (!e) return; if (!e.parent || e.node.id === S.focus) return addChild();
+  const n = C.newNode(''); edit(() => { const p = node(e.parent.id); p.children.splice(p.children.findIndex(c => c.id === e.node.id) + (before ? 0 : 1), 0, n); }); S.sel = [n.id]; draw(); show(n.id); startEdit(n.id, true);
+}
+const tops = () => S.sel.filter(id => id !== root().id && !S.sel.some(o => o !== id && C.contains(node(o), id)));
+function remove() {
+  const ids = tops(); if (!ids.length) return; const n = ids.reduce((s, id) => s + C.count(node(id)), 0), e = at(ids[0]), i = e.parent.children.findIndex(c => c.id === ids[0]);
+  const next = e.parent.children[i + 1] || e.parent.children[i - 1] || e.parent;
+  if (ids.includes(S.focus)) S.focus = null;
+  edit(() => ids.forEach(id => { const p = at(id).parent; p.children = p.children.filter(c => c.id !== id); })); S.sel = [node(next.id) ? next.id : root().id]; draw();
+  if (n > 1) toast(`Đã xóa ${n} chủ đề`, 'Hoàn tác', () => step(S.undo, S.redo));
+}
+function move(ids, to, idx) {
+  ids = ids.filter(id => id !== root().id && !C.contains(node(id), to)); if (!ids.length) return;
+  edit(() => { const mark = idx == null ? null : node(to).children.slice(idx).find(c => !ids.includes(c.id))?.id, ns = ids.map(id => { const e = at(id); e.parent.children = e.parent.children.filter(c => c.id !== id); return e.node; });
+    const p = node(to), k = mark ? p.children.findIndex(c => c.id === mark) : p.children.length; p.children.splice(k, 0, ...ns); if (idx == null) p.collapsed = false; });
+}
+function nudge(d) { const e = at(primary()); if (!e?.parent) return; const i = e.parent.children.indexOf(e.node), j = i + d; if (j < 0 || j >= e.parent.children.length) return; edit(() => { const l = node(e.parent.id).children; [l[i], l[j]] = [l[j], l[i]]; }); }
+function fold(id, v) { const n = node(id); if (!n?.children.length || n === root()) return; n.collapsed = v ?? !n.collapsed; if (n.collapsed && !S.sel.every(s => s === id || !C.contains(n, s))) S.sel = [id]; touchRec(rec(), false); const s = S.sel; S.sel = [id]; draw(); if (s[0] !== id) { S.sel = s; draw(); } }
+function foldTo(depth) { C.walk(root(), (n, p, path) => { n.collapsed = n.children.length > 0 && path.length >= depth && n !== root(); }); if (!S.pos.has(primary())) S.sel = [root().id]; touchRec(rec(), false); S.sel = S.sel.filter(id => visible().some(v => v.n.id === id)); if (!S.sel.length) S.sel = [viewRoot().id]; draw(false); fit(); }
+function copyBranch(cut) { const ids = tops().length ? tops() : [root().id]; S.clip = ids.map(id => structuredClone(node(id))); S.clipText = S.clip.map(n => C.toMarkdown(n)).join('\n'); navigator.clipboard?.writeText(S.clipText).catch(() => {}); toast(cut ? 'Đã cắt nhánh' : 'Đã sao chép nhánh'); if (cut) remove(); }
+function startEdit(id, fresh = false, replace = false) {
+  const e = els.get(id), t = e?.querySelector('.t'); if (!t || (S.prefs.hide && e.classList.contains('cov'))) return; stopEdit();
+  editing = { id, fresh, was: node(id).title }; t.contentEditable = 'plaintext-only'; if (t.contentEditable !== 'plaintext-only') t.contentEditable = 'true';
+  t.focus({ preventScroll: true }); const s = getSelection(), g = document.createRange(); g.selectNodeContents(t); s.removeAllRanges(); s.addRange(g); if (!replace && !fresh) g.collapse(false);
+  t.oninput = () => relayout(visible(), S.pos.get(id)); t.onblur = () => stopEdit();
+  t.onkeydown = ev => {
+    ev.stopPropagation(); if (ev.isComposing || ev.keyCode === 229) return;
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); stopEdit(); $('#board').focus(); }
+    else if (ev.key === 'Tab') { ev.preventDefault(); stopEdit(); if (node(id)) addChild(id); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); t.textContent = editing.was; stopEdit(); $('#board').focus(); }
+  };
+}
+function stopEdit() {
+  if (!editing) return; const { id, fresh, was } = editing, t = els.get(id)?.querySelector('.t'), v = (t?.innerText || '').replace(/\s+/g, ' ').trim(); editing = null; sigs.delete(id);
+  if (!node(id)) return draw();
+  if (!v && fresh && !node(id).children.length) { const p = at(id).parent; S.sel = [p.id]; step(S.undo, []); S.sel = [p.id]; draw(); return; }
+  if (v && v !== was) { if (fresh) { node(id).title = v; touchRec(rec()); draw(); } else edit(() => { node(id).title = v; }); if (id === root().id) drawSide(); } else draw();
+}
+function arrow(k) {
+  const id = primary(), e = at(id), p = S.pos.get(id); if (!e || !p) return; const out = p.side > 0 ? 'ArrowRight' : 'ArrowLeft'; let to;
+  if (id === viewRoot().id && /Left|Right/.test(k)) { const want = k === 'ArrowRight' ? 1 : -1, ks = e.node.children.filter(c => S.pos.get(c.id)?.side === want); to = ks[Math.floor(ks.length / 2)]?.id; }
+  else if (k === out) { if (e.node.collapsed) return fold(id, false); to = e.node.children[Math.floor((e.node.children.length - 1) / 2)]?.id; }
+  else if (/Left|Right/.test(k)) to = e.parent?.id;
+  else { const dir = k === 'ArrowDown' ? 1 : -1, cx = p.x + p.w / 2; let best = 1e12; for (const [i, q] of S.pos) { const dy = (q.y + q.h / 2 - p.y - p.h / 2) * dir; if (i !== id && dy > 2 && q.side === p.side) { const s = dy + Math.abs(q.x + q.w / 2 - cx) * 3; if (s < best) { best = s; to = i; } } } }
+  if (to && S.pos.has(to)) { pick(to); show(to); }
+}
+
+/* ---------- Chuột, chạm, bàn phím ---------- */
+const board = $('#board'), ptr = new Map(); let g = null;
+board.addEventListener('pointerdown', e => {
+  $('#pop').hidden = true; if (e.target.closest('button') || e.target.isContentEditable || e.button === 2) return; if (editing) stopEdit();
+  board.focus({ preventScroll: true }); ptr.set(e.pointerId, e); board.setPointerCapture(e.pointerId); const el = e.target.closest('.n');
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()]; clearTimeout(g?.hold); endDrag(); g = { pinch: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), k: S.view.k }; return; }
+  g = { x: e.clientX, y: e.clientY, vx: S.view.x, vy: S.view.y, id: el?.dataset.id, moved: false, touch: e.pointerType === 'touch' };
+  if (g.touch && g.id) g.hold = setTimeout(() => { if (g && !g.moved) { g.grab = true; navigator.vibrate?.(15); if (!S.sel.includes(g.id)) pick(g.id); } }, 420);
+});
+board.addEventListener('pointermove', e => {
+  if (!ptr.has(e.pointerId) || !g) return; ptr.set(e.pointerId, e); const r = board.getBoundingClientRect();
+  if (g.pinch) { if (ptr.size < 2) return; const [a, b] = [...ptr.values()], cx = (a.clientX + b.clientX) / 2 - r.left, cy = (a.clientY + b.clientY) / 2 - r.top; if (g.cx != null) { S.view.x += cx - g.cx; S.view.y += cy - g.cy; } g.cx = cx; g.cy = cy; zoomAt(g.k * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / g.pinch, cx, cy); return; }
+  const dx = e.clientX - g.x, dy = e.clientY - g.y; if (!g.moved && Math.hypot(dx, dy) < 6) return;
+  if (!g.moved) { g.moved = true; clearTimeout(g.hold); g.drag = g.id && (!g.touch || g.grab) && g.id !== root().id; if (g.drag) { if (!S.sel.includes(g.id)) pick(g.id); g.ids = tops(); g.ids.forEach(i => els.get(i)?.classList.add('drag')); } else board.classList.add('pan'); }
+  if (!g.drag) { S.view.x = g.vx + dx; S.view.y = g.vy + dy; apply(); return; }
+  target((e.clientX - r.left - S.view.x) / S.view.k, (e.clientY - r.top - S.view.y) / S.view.k);
+});
+function target(x, y) {
+  document.querySelector('.n.into')?.classList.remove('into'); $('#drop').style.display = 'none'; g.to = null;
+  for (const [id, p] of S.pos) {
+    if (x < p.x - 8 || x > p.x + p.w + 30 || y < p.y - 8 || y > p.y + p.h + 8 || g.ids.some(i => C.contains(node(i), id))) continue;
+    const f = (y - p.y) / p.h, e = at(id);
+    if (e.parent && id !== viewRoot().id && (f < .27 || f > .73)) { const after = f > .73; g.to = { id: e.parent.id, idx: e.parent.children.indexOf(e.node) + (after ? 1 : 0) }; const k = S.view.k; Object.assign($('#drop').style, { display: 'block', left: p.x * k + S.view.x + 'px', width: p.w * k + 'px', top: (after ? p.y + p.h + 5 : p.y - 7) * k + S.view.y + 'px' }); }
+    else { g.to = { id }; els.get(id).classList.add('into'); }
+    return;
+  }
+}
+function endDrag() { document.querySelectorAll('.n.drag,.n.into').forEach(n => n.classList.remove('drag', 'into')); $('#drop').style.display = 'none'; board.classList.remove('pan'); }
+let lastTap = [0, ''];
+board.addEventListener('pointerup', e => {
+  ptr.delete(e.pointerId); const d = g; clearTimeout(d?.hold); endDrag(); if (d?.pinch) { if (!ptr.size) g = null; return; } g = null; if (!d) return;
+  if (d.drag) { if (d.to) move(d.ids, d.to.id, d.to.idx); return; }
+  if (d.moved) return;
+  if (!d.id) { if (touch) body.classList.add('noinfo', 'noside'); return; }
+  if (d.grab) return nodeMenu(e.clientX, e.clientY);
+  if (S.prefs.hide && els.get(d.id)?.classList.contains('cov')) { S.reveal.add(d.id); return pick(d.id); }
+  if (Date.now() - lastTap[0] < 350 && lastTap[1] === d.id) { lastTap = [0, '']; const im = e.target.closest('img'); return im ? 0 : startEdit(d.id); }
+  lastTap = [Date.now(), d.id]; pick(d.id, e.shiftKey || e.metaKey || e.ctrlKey);
+});
+board.addEventListener('pointercancel', e => { ptr.delete(e.pointerId); clearTimeout(g?.hold); endDrag(); g = null; });
+board.addEventListener('wheel', e => { e.preventDefault(); const r = board.getBoundingClientRect(), u = e.deltaMode ? 18 : 1; if (e.ctrlKey || e.metaKey) zoomAt(S.view.k * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * u)) * .009), e.clientX - r.left, e.clientY - r.top); else { S.view.x -= (e.shiftKey ? e.deltaY : e.deltaX) * u; S.view.y -= (e.shiftKey ? 0 : e.deltaY) * u; apply(); } }, { passive: false });
+board.addEventListener('contextmenu', e => { e.preventDefault(); const el = e.target.closest('.n'); if (!el || touch) return; if (!S.sel.includes(el.dataset.id)) pick(el.dataset.id); nodeMenu(e.clientX, e.clientY); });
+function nodeMenu(x, y) {
+  const n = node(primary()), r = n === root();
+  menu(x, y, [['Thêm nhánh con', () => addChild(), 'Tab'], !r && ['Thêm nhánh cùng cấp', () => addSibling(), 'Enter'], ['Đổi tên', () => startEdit(n.id), 'F2'], null,
+    ['Chỉ xem nhánh này', () => { S.focus = r ? null : n.id; draw(false); home(); }], ['Ôn nhánh này', () => study({ map: S.cur, branch: n.id })], ['Sao chép vị trí nhánh cho Claude', () => copyPos(n.id)], null,
+    ['Sao chép', () => copyBranch(), '⌘C'], ['Cắt', () => copyBranch(true), '⌘X'], ['Dán vào nhánh', () => pasteFromClipboard(), '⌘V'], ['Chèn ảnh', () => pickImages()], null, !r && ['Xóa nhánh', remove, 'Del', 'bad']].filter(i => i !== false));
+}
+const typing = e => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable;
+addEventListener('keydown', e => {
+  const m = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (e.key === 'Escape') { $('#pop').hidden = true; if (S.focus && S.mode === 'map' && !$('#dlg').open && !typing(e)) { const f = S.focus; S.focus = null; S.sel = [f]; draw(false); show(f, true); } }
+  if ($('#dlg').open) return;
+  if (m && k === 'k') { e.preventDefault(); return search(); }
+  if (typing(e)) return;
+  if (S.mode === 'study') return studyKey(e);
+  if (S.mode !== 'map' || !rec() || (e.target.closest('button') && /Enter| /.test(e.key))) return;
+  const done = f => { e.preventDefault(); f(); };
+  if (m) {
+    if (k === 'z') return done(() => e.shiftKey ? step(S.redo, S.undo) : step(S.undo, S.redo)); if (k === 'y') return done(() => step(S.redo, S.undo));
+    if (k === 'c') return done(() => copyBranch()); if (k === 'x') return done(() => copyBranch(true)); if (k === 'f') return done(search);
+    if (k === 'a') return done(() => { S.sel = [...S.pos.keys()]; draw(); }); if (k === '0') return done(fit); if (k === '=' || k === '+') return done(() => zoomAt(S.view.k * 1.2)); if (k === '-') return done(() => zoomAt(S.view.k / 1.2)); return;
+  }
+  if (e.altKey && /Up|Down/.test(e.key)) return done(() => nudge(e.key === 'ArrowUp' ? -1 : 1));
+  if (e.key === 'Tab') return done(() => addChild()); if (e.key === 'Enter') return done(() => addSibling(e.shiftKey)); if (e.key === 'F2') return done(() => startEdit(primary()));
+  if (/Delete|Backspace/.test(e.key)) return done(remove); if (e.key === ' ') return done(() => fold(primary())); if (/^Arrow/.test(e.key)) return done(() => arrow(e.key));
+  if (!e.altKey && (e.key.length === 1 || e.keyCode === 229 || e.key === 'Process')) startEdit(primary(), false, true);
+});
+
+/* ---------- Dán và ảnh ---------- */
+async function shrink(file) {
+  const raw = () => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+  if (/svg|gif/.test(file.type)) return { data: await raw(), mime: file.type };
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k;
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const d = c.toDataURL('image/webp', .88), o = await raw();
+  return k === 1 && o.length <= d.length ? { data: o, mime: file.type } : { data: d, mime: d.slice(5, d.indexOf(';')) };
+}
+async function addImages(files, id = primary()) {
+  const l = [...files].filter(f => f.type.startsWith('image/')); if (!l.length || !node(id)) return;
+  const at = []; for (const f of l) try { const { data, mime } = await shrink(f), a = { id: C.uid(), name: f.name || 'Ảnh dán', kind: 'image', mime, size: Math.round(data.length * .75), hasData: true, showOnMap: true }; await addBlob(a.id, data); at.push(a); } catch { toast(`Không đọc được ảnh ${f.name}`); }
+  if (at.length && node(id)) { edit(() => { (node(id).attachments ||= []).push(...at); }); toast(`Đã thêm ${at.length} ảnh`); }
+}
+const pickFile = (accept, fn, multiple = false) => { const f = $('#file'); f.accept = accept; f.multiple = multiple; f.value = ''; f.onchange = () => fn([...f.files]); f.click(); };
+const pickImages = () => pickFile('image/*', l => addImages(l), true);
+board.addEventListener('dragover', e => e.preventDefault());
+board.addEventListener('drop', e => { e.preventDefault(); const id = e.target.closest?.('.n')?.dataset.id || primary(); if (e.dataTransfer.files.length) { if (/\.(json|md|txt)$/i.test(e.dataTransfer.files[0].name)) importFiles([...e.dataTransfer.files]); else addImages(e.dataTransfer.files, id); } });
+addEventListener('paste', e => { if (typing(e) || $('#dlg').open || S.mode !== 'map' || !rec()) return; const im = [...e.clipboardData.files]; if (im.some(f => f.type.startsWith('image/'))) { e.preventDefault(); return addImages(im); } e.preventDefault(); pasteText(e.clipboardData.getData('text/plain')); });
+async function pasteFromClipboard() { try { pasteText(await navigator.clipboard.readText()); } catch { S.clip ? pasteText(S.clipText) : toast('Trình duyệt chặn đọc bộ nhớ tạm. Hãy bấm ⌘V.'); } }
+function pasteText(t) {
+  if (!t?.trim()) return; const id = primary(), nl = s => s.replace(/\r/g, '').trim();
+  if (S.clip && nl(t) === nl(S.clipText)) { const ns = S.clip.map(clone); edit(() => { const p = node(id); p.children.push(...ns); p.collapsed = false; }); S.sel = ns.map(n => n.id); return draw(); }
+  if (/MINDMAP_UPDATE_V1/.test(t) || t.trim().includes('\n')) return capture(t);
+  addChild(id, C.newNode(t.trim()), false);
+}
+
+/* ---------- Nhận bài học ---------- */
+let cap = null;
+function capture(text = '') {
+  cap = { text, policy: 'append', overrides: {}, target: rec() ? primary() : null, map: S.cur };
+  dialog('Nhận bài học từ Claude', `<div class="two"><div style="display:grid;gap:10px;align-content:start"><p class="dim sm">Dán nguyên khối Markdown khi chốt phiên học. Nội dung tự vào đúng nhánh theo dữ liệu định vị.</p>
+    <div class="row"><button data-act="cappaste">Dán từ bộ nhớ tạm</button><button data-act="capfile">Mở tệp .md</button></div><textarea id="capt" rows="13" aria-label="Nội dung Markdown" placeholder="- Ý chính&#10;  > Giải thích&#10;  > KID: TSG-A1B2C3D4&#10;  > Nguồn: [Buổi 03 · Đọc chi tiết](https://…)">${esc(text)}</textarea>
+    <label>Khi nhánh đã có ghi chú<select id="capp"><option value="append">Bổ sung vào ghi chú cũ</option><option value="replace">Đính chính: thay ghi chú cũ</option><option value="keep">Giữ ghi chú cũ, chỉ thêm link và nhánh</option></select></label></div>
+    <div style="display:grid;gap:10px;align-content:start"><b>Xem trước</b><div class="pv" id="capv"></div><div class="df"><button data-act="close">Hủy</button><button class="p" id="capok" data-act="capok" disabled>Thêm vào sơ đồ</button></div></div></div>`, true);
+  let t; $('#capt').oninput = e => { cap.text = e.target.value; cap.overrides = {}; clearTimeout(t); t = setTimeout(preview, 200); }; $('#capp').onchange = e => { cap.policy = e.target.value; preview(); }; if (!text) $('#capt').focus(); preview();
+}
+function preview() {
+  const v = $('#capv'), ok = $('#capok'); if (!v) return; ok.disabled = true; ok.textContent = 'Thêm vào sơ đồ'; cap.res = null;
+  if (!cap.text.trim()) { v.innerHTML = '<p class="dim">Các nhánh mới và nhánh được bổ sung sẽ hiện ở đây trước khi thêm.</p>'; return; }
+  const p = C.parseCapture(cap.text), want = p.groups.find(x => x.header?.mapId)?.header.mapId;
+  if (!p.groups.length) { v.innerHTML = '<p class="warn">Chưa thấy nhánh nào. Mỗi ý cần bắt đầu bằng "- ".</p>'; return; }
+  if (want && S.maps.has(want) && !S.maps.get(want).deleted) cap.map = want;
+  const r = S.maps.get(cap.map); let head = p.warnings.map(w => `<p class="warn">${esc(w)}</p>`).join('');
+  if (!r || (want && want !== cap.map)) {
+    const topic = p.groups[0].header?.topic || (p.groups[0].nodes.length === 1 && !p.groups[0].header ? p.groups[0].nodes[0].title : 'Chuyên đề mới');
+    v.innerHTML = head + (want ? `<p class="warn">Bài học này thuộc sơ đồ "${esc(topic)}", chưa có trên máy. Hãy đồng bộ Drive hoặc nhập file sao lưu trước.</p>` : `<p>Sẽ tạo sơ đồ mới <b>${esc(topic)}</b>.</p>`); cap.topic = topic; ok.disabled = !!want; ok.textContent = 'Tạo sơ đồ mới'; return;
+  }
+  const res = cap.res = C.applyCapture(r.data, p, { targetId: cap.map === S.cur ? cap.target : r.data.root.id, policy: cap.policy, overrides: cap.overrides });
+  const all = [...C.index(r.data.root).values()], hash = C.hashText(cap.text); cap.hash = hash;
+  if (r.data.captureLog.some(c => c.sourceHash === hash)) head += '<p class="warn">Khối này đã được nhập trước đó. Nhập lại sẽ không tạo nhánh trùng.</p>';
+  const T = { new: ['Mới', '--ok'], update: ['Bổ sung', '--l3'], same: ['Đã có', '--dim'] };
+  v.innerHTML = head + `<p class="sm dim">Sơ đồ: <b>${esc(r.data.root.title)}</b></p>` + res.groups.map(x => {
+    const e = x.id && all.find(a => a.node.id === x.id), bad = !e || cap.overrides[x.i];
+    return `<div class="g">${e ? '→ ' + esc([...e.path].join(' › ') || 'Chủ đề gốc') : `<span class="warn">Không thấy nhánh "${esc((x.header?.targetPath || []).join(' › '))}". Chọn lại đích:</span>`}${x.how === 'moved' ? ' <span class="warn">(nhánh đã đổi tên hoặc chuyển chỗ, vẫn nhận đúng)</span>' : ''}</div>`
+      + (bad || !x.header ? `<select data-ov="${x.i}" aria-label="Nhánh đích"><option value="">Chọn nhánh đích…</option>${all.map(a => `<option value="${a.node.id}" ${a.node.id === x.id ? 'selected' : ''}>${'\u2003'.repeat(a.path.length)}${esc(a.node.title)}</option>`).join('')}</select>` : '')
+      + res.report.filter(i => i.group === x.i).map(i => `<div class="i" style="padding-left:${i.depth * 16}px"><span class="tag" style="--c:var(${T[i.kind][1]})">${T[i.kind][0]}</span><span>${esc(i.title)}${i.links ? ' ↗' : ''}${i.corrected ? ' <span class="warn">thay ghi chú</span>' : ''}${i.warn.map(w => `<div class="warn">${esc(w)}</div>`).join('')}</span></div>`).join('');
+  }).join('');
+  v.querySelectorAll('[data-ov]').forEach(s => s.onchange = () => { if (s.value) cap.overrides[s.dataset.ov] = s.value; else delete cap.overrides[s.dataset.ov]; preview(); });
+  ok.disabled = !!res.missing.length || !res.changes.length; ok.textContent = res.changes.length ? `Thêm vào sơ đồ (${res.changes.length} ý)` : 'Không có gì mới';
+}
+async function capOk() {
+  if (!cap.res) {
+    const p = C.parseCapture(cap.text), d = C.newMap(cap.topic), r = { id: d.id, data: C.applyCapture(d, p, { targetId: d.root.id }).next, folderId: S.newIn || null, dirty: true };
+    S.maps.set(r.id, r); touchRec(r); close(); openMap(r.id); drawSide(); return toast('Đã tạo sơ đồ mới');
+  }
+  const { next, changes, groups } = cap.res, r = S.maps.get(cap.map); await DB.snapshot(r.id, r.data, 'Trước khi nhận bài học'); if (S.cur !== r.id) openMap(r.id); setMode('map');
+  next.captureLog.push({ id: C.uid(), at: new Date().toISOString(), label: '', targetId: groups[0].id, targetPath: [next.root.title, ...C.index(next.root).get(groups[0].id).path].join(' › '), checkpointId: groups.find(x => x.header?.checkpoint)?.header.checkpoint, sourceHash: cap.hash, changes });
+  close(); S.focus = null; edit(() => { r.data.root = next.root; r.data.captureLog = next.captureLog; changes.forEach(c => { for (let e = at(c.nodeId); e?.parent; e = at(e.parent.id)) e.parent.collapsed = false; }); });
+  S.sel = changes.map(c => c.nodeId); draw(false); show(primary(), true); toast(`Đã thêm ${changes.length} ý`, 'Hoàn tác', () => step(S.undo, S.redo)); soon(1500);
+}
+function copyPos(branch) { if (!rec()) return; flush(); copy(JSON.stringify(C.positions(rec().data, branch && branch !== root().id ? branch : null)), branch && branch !== root().id ? 'Đã chép vị trí nhánh này. Dán cho Claude.' : 'Đã chép vị trí toàn bộ nhánh. Dán cho Claude.'); }
+
+/* ---------- Thư viện ---------- */
+function openMap(id) {
+  stopEdit(); S.cur = id; S.focus = null; S.undo = []; S.redo = []; S.reveal.clear(); els.forEach(e => e.remove()); els.clear(); sigs.clear(); S.pos = new Map();
+  const r = rec(); if (r) { r.opened = Date.now(); touchRec(r, false); S.sel = [r.data.root.id]; } DB.set('cur', id); draw(false); home(); drawSide(); if (innerWidth < 820) body.classList.add('noside');
+}
+function drawSide() {
+  const f = C.fold(S.filter || ''), day = C.today(), items = live();
+  const row = r => { const due = C.cardsOf(r.data).filter(c => S.prog[c.id]?.lv && S.prog[c.id].due <= day).length; return `<div class="mp ${r.id === S.cur ? 'on' : ''}" draggable="true" data-map="${r.id}"><button data-act="open" data-id="${r.id}">${r.fav ? '★ ' : ''}${esc(r.data.root.title)}<small>${C.count(r.data.root)} chủ đề${due ? ` · ${due} đến hạn` : ''}${r.dirty && S.prefs.root ? ' · chờ đồng bộ' : ''}</small></button><button class="more" data-act="mapmenu" data-id="${r.id}" aria-label="Tùy chọn sơ đồ">⋯</button></div>`; };
+  const by = (a, b) => a.data.root.title.localeCompare(b.data.root.title, 'vi'), ids = new Set(S.folders.filter(x => !x.deleted).map(x => x.id));
+  const tree = (p, d) => S.folders.filter(x => !x.deleted && (ids.has(x.parentId) ? x.parentId : null) === p).sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(x => { const c = S.prefs.closed[x.id], n = items.filter(r => r.folderId === x.id).length; return `<div style="padding-left:${d ? 14 : 0}px"><div class="fo" data-folder="${x.id}"><button data-act="folder" data-id="${x.id}" aria-expanded="${!c}">${c ? '▸' : '▾'} ${esc(x.name)}${n ? ` <span class="sm">${n}</span>` : ''}</button><button class="more" data-act="foldermenu" data-id="${x.id}" aria-label="Tùy chọn thư mục">⋯</button></div>${c ? '' : `<div style="padding-left:10px">${items.filter(r => r.folderId === x.id).sort(by).map(row).join('')}${tree(x.id, d + 1)}</div>`}</div>`; }).join('');
+  if (!$('#tree')) { $('#side').innerHTML = `<div class="shead"><div class="row"><button class="p grow" data-act="newmap">+ Sơ đồ mới</button><button data-act="newfolder" title="Thư mục mới">+ Thư mục</button></div><input id="flt" type="search" placeholder="Lọc theo tên sơ đồ" aria-label="Lọc theo tên sơ đồ"></div><div id="tree"></div>`; $('#flt').oninput = e => { S.filter = e.target.value; drawSide(); }; }
+  $('#tree').innerHTML = f ? items.filter(r => C.fold(r.data.root.title).includes(f)).sort(by).map(row).join('') || '<p class="empty">Không có sơ đồ nào khớp</p>'
+    : (items.length || S.folders.length ? items.filter(r => r.fav).sort(by).map(row).join('') + tree(null, 0) + `<div data-folder="" style="min-height:60px">${items.filter(r => !ids.has(r.folderId)).sort(by).map(row).join('')}</div>` : '<div class="empty">Chưa có sơ đồ nào.<br>Kết nối Drive hoặc nhập file sao lưu để bắt đầu.</div>');
+  dueBadge();
+}
+const cardsAll = () => live().flatMap(r => C.cardsOf(r.data));
+function dueBadge() { const n = C.queue(cardsAll(), S.prog, { fresh: S.prefs.fresh }).list.length; $('#dueN').textContent = n || ''; }
+$('#side').addEventListener('dragstart', e => { const m = e.target.closest?.('[data-map]'); if (m) e.dataTransfer.setData('text/mm', m.dataset.map); });
+$('#side').addEventListener('dragover', e => { const f = e.target.closest('[data-folder]'); document.querySelector('.over')?.classList.remove('over'); if (f) { e.preventDefault(); f.classList.add('over'); } });
+$('#side').addEventListener('drop', e => { const f = e.target.closest('[data-folder]'), id = e.dataTransfer.getData('text/mm'); document.querySelector('.over')?.classList.remove('over'); if (f && id) { e.preventDefault(); moveMap(id, f.dataset.folder || null); } });
+function moveMap(id, folder) { const r = S.maps.get(id); r.folderId = folder; if (r.driveId) r.moved = true; touchRec(r, false); drawSide(); soon(2000); }
+const saveFolders = () => DB.set('folders', S.folders);
+async function newMap(folderId = null) { const t = await ask('Tên chuyên đề', '', 'Tạo sơ đồ'); if (!t) return; const d = C.newMap(t), r = { id: d.id, data: d, folderId, dirty: true }; S.maps.set(d.id, r); touchRec(r); openMap(d.id); setMode('map'); }
+async function newFolder(parentId = null) { const t = await ask('Tên thư mục', '', 'Tạo'); if (!t) return; S.folders.push({ id: 'f-' + C.uid(), name: t, parentId }); await saveFolders(); drawSide(); soon(2000); }
+function mapMenu(id, x, y) {
+  const r = S.maps.get(id); menu(x, y, [['Đổi tên', async () => { const t = await ask('Đổi tên sơ đồ', r.data.root.title); if (t) { if (id === S.cur) edit(() => { root().title = t; }); else { r.data.root.title = t; touchRec(r); } drawSide(); } }], [r.fav ? 'Bỏ yêu thích' : 'Yêu thích', () => { r.fav = !r.fav; touchRec(r, false); drawSide(); }],
+    ['Chuyển thư mục…', () => { dialog('Chuyển vào thư mục', `<select id="mv" size="10"><option value="">Thư mục gốc</option>${S.folders.filter(f => !f.deleted).map(f => `<option value="${f.id}" ${f.id === r.folderId ? 'selected' : ''}>${esc(fpath(f))}</option>`).join('')}</select><div class="df"><button class="p" id="mvok">Chuyển</button></div>`); $('#mvok').onclick = () => { moveMap(id, $('#mv').value || null); close(); }; }],
+    ['Ôn sơ đồ này', () => study({ map: id })], ['Xuất file…', () => exportBox(id)], ['Lịch sử phiên bản', () => history(id)], r.driveId && ['Mở trên Drive', () => open(`https://drive.google.com/file/d/${encodeURIComponent(r.driveId)}/view`, '_blank', 'noopener')], null,
+    ['Xóa sơ đồ', async () => { if (!await confirmBox('Xóa sơ đồ này?', `"${r.data.root.title}" sẽ bị gỡ khỏi máy.${r.driveId ? ' Tệp trên Drive được chuyển vào thùng rác, có thể khôi phục trong 30 ngày.' : ' Sơ đồ này chưa có trên Drive, hãy xuất file sao lưu nếu còn cần.'}`, 'Xóa sơ đồ')) return; if (r.driveId) { r.deleted = true; touchRec(r, false); } else await dropMap(r); if (S.cur === id) openMap(live()[0]?.id || null); drawSide(); soon(1000); }, '', 'bad']].filter(i => i !== undefined));
+}
+const fpath = f => { const p = S.folders.find(x => x.id === f.parentId); return (p ? fpath(p) + ' › ' : '') + f.name; };
+function folderMenu(id, x, y) {
+  const f = S.folders.find(a => a.id === id); menu(x, y, [['Sơ đồ mới ở đây', () => newMap(id)], ['Thư mục con mới', () => newFolder(id)], ['Đổi tên', async () => { const t = await ask('Đổi tên thư mục', f.name); if (t) { f.name = t; f.dirty = true; await saveFolders(); drawSide(); soon(2000); } }], null,
+    ['Xóa thư mục', async () => { if (live().some(r => r.folderId === id) || S.folders.some(a => a.parentId === id && !a.deleted)) return toast('Thư mục còn nội dung. Hãy chuyển sơ đồ ra trước.'); if (f.driveId) f.deleted = true; else S.folders = S.folders.filter(a => a !== f); await saveFolders(); drawSide(); soon(2000); }, '', 'bad']]);
+}
+async function dropMap(r) { S.maps.delete(r.id); pending.delete(r); await DB.delMap(r.id); if (S.cur === r.id) openMap(live()[0]?.id || null); }
+
+/* ---------- Thanh công cụ và bảng chi tiết ---------- */
+const I = { child: '<path d="M4 5h7v5H4zM13 15h7v5h-7zM7 10v7h6"/>', sib: '<path d="M8 4h9v6H8zM8 14h9v6H8zM4 7v10"/>', undo: '<path d="M9 7 4 12l5 5M4 12h10a5 5 0 0 1 5 5"/>', redo: '<path d="m15 7 5 5-5 5M20 12H10a5 5 0 0 0-5 5"/>', img: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 16 5-5 5 5 2-2 4 4"/>', cap: '<path d="M12 4v11M8 11l4 4 4-4M5 20h14"/>', pos: '<circle cx="12" cy="10" r="3"/><path d="M12 21c5-5 7-8 7-11a7 7 0 0 0-14 0c0 3 2 6 7 11z"/>', eye: '<path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6zM4 20 20 4"/>', view: '<path d="M4 7h16M7 12h10M10 17h4"/>', info: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M14 5v14"/>' };
+const svg = k => `<svg viewBox="0 0 24 24">${I[k]}</svg>`;
+function drawBar() {
+  const n = !!rec(), b = (k, a, t, o = '') => `<button data-act="${a}" title="${t[1] || t[0]}" ${o}>${svg(k)}<span class="lb0${/capture|copypos|hide/.test(a) ? ' keep' : ''}">${t[0]}</span></button>`;
+  const h = b('cap', 'capture', ['Nhận bài học', 'Dán Markdown khi chốt phiên học'], 'class="p"') + b('pos', 'copypos', ['Sao chép vị trí', 'Sao chép vị trí nhánh cho Claude'], n ? '' : 'disabled') + '<span class="sep"></span>' + b('child', 'child', ['Nhánh con', 'Tab'], n ? '' : 'disabled') + b('sib', 'sib', ['Cùng cấp', 'Enter'], n ? '' : 'disabled') + b('img', 'img', ['Ảnh', 'Chèn ảnh, hoặc dán bằng ⌘V'], n ? '' : 'disabled')
+    + b('undo', 'undo', ['', 'Hoàn tác ⌘Z'], S.undo.length ? '' : 'disabled') + b('redo', 'redo', ['', 'Làm lại ⌘⇧Z'], S.redo.length ? '' : 'disabled') + '<span class="sep"></span>' + b('eye', 'hide', ['Che đáp án', 'Che các ý, bấm từng ý để tự kiểm tra'], S.prefs.hide ? 'class="on"' : '') + b('view', 'viewmenu', ['Hiển thị']) + b('info', 'info', ['Chi tiết'], body.classList.contains('noinfo') ? '' : 'class="on"');
+  if ($('#bar').dataset.h !== h) { const x = $('#bar').scrollLeft; $('#bar').innerHTML = h; $('#bar').dataset.h = h; $('#bar').scrollLeft = x; }
+  $('#crumb').innerHTML = S.focus && rec() ? `<button data-act="unfocus">← Xem cả sơ đồ</button>` : '';
+}
+let infoFor = '';
+function drawInfo() {
+  const box = $('#info'), n = rec() && node(primary()); if (!n) { box.innerHTML = ''; infoFor = ''; return; }
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA' && infoFor === n.id) return; infoFor = n.id;
+  const s = C.splitNotes(n.notes), e = at(n.id), r = S.prog[n.id], A = n.attachments || [], day = C.today();
+  if (S.sel.length > 1) { box.innerHTML = `<h2>Đang chọn ${S.sel.length} nhánh</h2><h3>Màu</h3>${sw(n)}<div class="row" style="margin-top:16px"><button class="bad" data-act="del">Xóa các nhánh</button></div>`; return; }
+  box.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><p class="sm dim" style="margin:0 0 4px">${esc(e.path.slice(0, -1).join(' › ') || (e.parent ? root().title : 'Chủ đề gốc'))}</p><h2>${esc(n.title)}</h2></div><button class="ic" data-act="info" aria-label="Đóng chi tiết">✕</button></div>
+   <h3><label for="nt">Ghi chú</label></h3><textarea id="nt" rows="6" placeholder="Giải thích, cơ chế, ngưỡng, điểm dễ nhầm…">${esc(s.body)}</textarea>
+   ${s.qa.map(q => `<h3>Câu hỏi tự kiểm tra</h3><details><summary>${esc(q.q)}</summary><p style="white-space:pre-wrap">${esc(q.a)}</p></details>`).join('')}
+   <h3>Tài liệu và ảnh</h3>${A.map(a => { const d = S.blobs.get(a.id), u = C.safeUrl(a.url || a.webViewLink); return `<div class="att">${a.kind === 'image' && d ? `<img src="${esc(d)}" alt="" data-act="zoomimg" data-id="${a.id}">` : ''}${u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>`}<button class="more" data-act="attmenu" data-id="${a.id}" aria-label="Tùy chọn tệp">⋯</button></div>`; }).join('')}
+   <div class="row" style="margin-top:9px"><button data-act="img">+ Ảnh</button><button data-act="link">+ Liên kết</button></div>
+   <h3>Mức nhớ</h3><p class="row" style="margin:0">${lvb(r?.lv)} <span>${LV[r?.lv || 0]}${r?.due ? ` · ôn ${r.due <= day ? 'hôm nay' : r.due.split('-').reverse().slice(0, 2).join('/')}` : ''}</span></p>${r?.miss ? `<p class="sm dim" style="margin:4px 0">Đã quên ${r.miss} lần</p>` : ''}
+   <div class="row" style="margin-top:9px"><button data-act="studybranch">Ôn nhánh này</button><button data-act="posbranch">Sao chép vị trí</button></div><h3>Màu nhánh</h3>${sw(n)}${s.kid ? `<p class="sm dim" style="margin-top:18px">Mã kiến thức ${esc(s.kid)}</p>` : ''}`;
+  const t = $('#nt'); t.onchange = () => { const x = node(n.id); if (x) edit(() => { x.notes = C.joinNotes(t.value, C.splitNotes(x.notes).meta); }); };
+}
+const sw = n => `<div class="sw"><button data-act="color" data-v="" class="${n.color ? '' : 'on'}" style="--c:var(--raise)" title="Theo nhánh cha" aria-label="Theo nhánh cha"></button>${Object.entries(PAL).map(([k, v]) => `<button data-act="color" data-v="${v}" class="${n.color === v ? 'on' : ''}" style="--c:${v}" title="${k}" aria-label="${k}"></button>`).join('')}</div>`;
+function lightbox(id) { const a = [...S.maps.values()].flatMap(r => { const o = []; C.walk(r.data.root, n => o.push(...(n.attachments || []))); return o; }).find(x => x.id === id); if (a && S.blobs.has(id)) { dialog(a.name, `<img src="${esc(S.blobs.get(id))}" alt="${esc(a.name)}">`, true).classList.add('lb'); } }
+function attMenu(id, x, y) {
+  const n = node(primary()), a = n.attachments.find(i => i.id === id), d = S.blobs.get(id); menu(x, y, [a.kind === 'image' && d && ['Xem lớn', () => lightbox(id)], a.kind === 'image' && [a.showOnMap === false ? 'Hiện trên sơ đồ' : 'Ẩn khỏi sơ đồ', () => edit(() => { const k = node(n.id).attachments.find(i => i.id === id); k.showOnMap = k.showOnMap === false; })], d && ['Tải xuống', () => fetch(d).then(r => r.blob()).then(b => download(a.name, b))],
+    ['Gỡ khỏi nhánh', () => { edit(() => { const k = node(n.id); k.attachments = k.attachments.filter(i => i.id !== id); if (!k.attachments.length) delete k.attachments; if (a.url) k.notes = k.notes.split('\n').filter(l => !(/^\s*Nguồn:/.test(l) && l.includes(`(${a.url})`))).join('\n'); }); toast('Đã gỡ ' + a.name, 'Hoàn tác', () => step(S.undo, S.redo)); }, '', 'bad']].filter(Boolean));
+}
+
+/* ---------- Ôn tập ---------- */
+let st = null;
+function study(scope = {}) { S.scope = scope; st = null; setMode('study'); }
+const scopeCards = () => { const { map, branch } = S.scope || {}; return map && S.maps.has(map) ? C.cardsOf(S.maps.get(map).data, branch) : cardsAll(); };
+function drawStudy() {
+  const el = $('#study');
+  if (!st) {
+    const cards = scopeCards(), q = C.queue(cards, S.prog, { fresh: S.prefs.fresh }), sc = S.scope || {}, seen = cards.filter(c => S.prog[c.id]?.lv).length;
+    const name = sc.branch ? C.index(S.maps.get(sc.map).data.root).get(sc.branch)?.node.title : '';
+    el.innerHTML = `<div class="page"><h2>${q.list.length ? `${q.list.length} ý cần nhớ lại hôm nay` : cards.length ? 'Hôm nay đã ôn xong' : 'Chưa có ý nào để ôn'}</h2><p class="dim">${cards.length ? 'Tự trả lời thành lời trước, rồi mới mở đáp án. Chấm đúng thực tế thì lịch ôn mới sát.' : 'Thẻ ôn được tạo tự động từ ghi chú và các nhánh trong sơ đồ.'}</p>
+      <div class="card" style="display:grid;gap:14px"><label>Phạm vi<select id="sc"><option value="">Tất cả sơ đồ</option>${name ? `<option value="b" selected>Nhánh: ${esc(name)}</option>` : ''}${live().map(r => `<option value="${r.id}" ${!name && sc.map === r.id ? 'selected' : ''}>${esc(r.data.root.title)}</option>`).join('')}</select></label>
+      <div class="row"><span class="grow">Đến hạn ôn lại</span><b>${q.due.length}</b></div><div class="row"><span class="grow">Ý mới hôm nay${q.waiting ? ` <span class="dim sm">(${q.waiting} ý chờ các ngày sau)</span>` : ''}</span><b>${q.fresh.length}</b></div>
+      <div class="row"><label class="grow" for="fr">Số ý mới tối đa mỗi ngày</label><select id="fr" style="width:88px">${[0, 5, 10, 15, 20, 30].map(n => `<option ${n === S.prefs.fresh ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      ${q.list.length ? '<button class="p" data-act="start">Bắt đầu ôn</button>' : cards.length ? `<button data-act="startx">${seen < cards.length ? `Học thêm ${S.prefs.fresh || 10} ý mới` : 'Ôn thêm ý còn yếu'}</button>` : ''}</div></div>`;
+    $('#sc').onchange = e => { S.scope = e.target.value ? { map: e.target.value } : {}; drawStudy(); }; $('#fr').onchange = e => { S.prefs.fresh = +e.target.value; savePrefs(); drawStudy(); dueBadge(); }; return;
+  }
+  const c = st.list[st.i];
+  if (!c) {
+    const w = st.log.filter(l => l.g < 3); el.innerHTML = `<div class="page"><h2>Xong ${st.log.length} ý</h2><p class="dim">${w.length ? `${w.length} ý chưa chắc sẽ quay lại sớm. Nên nhờ Claude giảng lại các ý này.` : 'Các ý đều tự giải thích được. Lần ôn tới được giãn xa hơn.'}</p><div class="card">${w.map(l => weakRow(l.c)).join('') || 'Không có ý yếu.'}</div><div class="row" style="margin-top:16px"><button class="p" data-act="copyresult">Sao chép kết quả cho Claude</button><button data-act="endstudy">Về trang ôn tập</button></div></div>`; return;
+  }
+  const n = c.node, im = (n.attachments || []).filter(a => a.kind === 'image' && S.blobs.has(a.id)), ln = (n.attachments || []).filter(a => a.kind === 'link' && C.safeUrl(a.url)), qa = c.notes.qa[(S.prog[c.id]?.h.length || 0) % (c.notes.qa.length || 1)], day = C.today();
+  const ask = qa ? qa.q : n.title, hint = qa ? n.title : c.type === 'list' ? `Kể lại ${n.children.length} ý thuộc nhánh này` : 'Giải thích ý này bằng lời của bạn: cơ chế, điều kiện, ngoại lệ';
+  const kids = n.children.length ? `<p class="sm dim" style="margin:12px 0 0">Các ý con</p><ul>${n.children.map(k => `<li>${esc(k.title)}${C.splitNotes(k.notes).body ? ` <span class="dim">– ${esc(C.splitNotes(k.notes).body.split('\n')[0])}</span>` : ''}</li>`).join('')}</ul>` : '';
+  const nx = g => { const r = C.grade(S.prog[c.id], g, day), d = C.daysBetween(day, r.due); return d <= 1 ? 'ôn lại ngày mai' : `sau ${d} ngày`; };
+  el.innerHTML = `<div class="page"><div class="row" style="margin-bottom:10px"><span class="dim grow sm">${st.i + 1}/${st.list.length}</span><button class="g" data-act="endstudy">Dừng</button></div><div class="track"><i style="width:${st.i / st.list.length * 100}%"></i></div>
+   <div class="card"><p class="dim sm" style="margin:0">${esc([c.topic, ...c.path].join(' › '))}</p><p class="q">${esc(ask)}</p><p class="dim" style="margin:0">${esc(hint)}</p>
+   ${st.open ? `<div class="ans">${qa ? `<p>${esc(qa.a || 'Chưa có đáp án ghi sẵn.')}</p>` : ''}${c.notes.body ? `<p>${esc(c.notes.body)}</p>` : ''}${im.map(a => `<img src="${esc(S.blobs.get(a.id))}" alt="${esc(a.name)}" data-act="zoomimg" data-id="${a.id}">`).join('')}${kids}<div class="row" style="margin-top:12px">${ln.map(a => `<a href="${esc(C.safeUrl(a.url))}" target="_blank" rel="noopener">↗ ${esc(a.name)}</a>`).join('')}<button class="g" data-act="goto" data-m="${c.mapId}" data-id="${c.id}">Xem trên sơ đồ</button></div></div>
+   <div class="gr">${[[1, 'Không nhớ'], [2, 'Nhớ một phần'], [3, 'Giải thích đúng'], [4, 'Vận dụng được']].map(([g, t]) => `<button data-act="grade" data-v="${g}" style="--c:var(--l${g})" title="Phím ${g}">${t}<small>${nx(g)}</small></button>`).join('')}</div>` : '<button class="p" data-act="reveal" style="width:100%;margin-top:22px;min-height:48px">Mở đáp án</button>'}</div></div>`; el.scrollTop = 0;
+}
+function start(extra) { const l = C.queue(scopeCards(), S.prog, { fresh: extra ? S.prefs.fresh || 10 : S.prefs.fresh, extra }).list; st = { list: l, i: 0, open: false, log: [], again: new Set() }; drawStudy(); }
+async function gradeCard(g) {
+  const c = st.list[st.i]; if (!c || !st.open) return; S.prog[c.id] = C.grade(S.prog[c.id], g); if (!st.again.has(c.id)) st.log.push({ c, g });
+  if (g < 3 && !st.again.has(c.id)) { st.again.add(c.id); st.list.push(c); } st.i++; st.open = false; host.progressDirty = Date.now(); drawStudy(); dueBadge(); await DB.set('prog', S.prog); await DB.set('progDirty', host.progressDirty); soon(20000);
+}
+function studyKey(e) { if (!st || e.target.closest('button') && e.key === 'Enter') return; if (!st.open && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); st.open = true; drawStudy(); } else if (st.open && /^[1-4]$/.test(e.key)) { e.preventDefault(); gradeCard(+e.key); } }
+const weakRow = c => `<button class="weak" data-act="goto" data-m="${c.mapId}" data-id="${c.id}">${lvb(S.prog[c.id]?.lv)}<span class="grow">${esc(c.node.title)}<br><span class="dim sm">${esc([c.topic, ...c.path].join(' › '))}</span></span>${S.prog[c.id]?.miss ? `<span class="sm dim">quên ${S.prog[c.id].miss} lần</span>` : ''}</button>`;
+function resultText(list, title) { const day = C.today(); return `${title} (${day})\n` + list.map(c => { const r = S.prog[c.id]; return `- ${c.node.title}${c.notes.kid ? ` [${c.notes.kid}]` : ''} · ${[c.topic, ...c.path].join(' > ')} · L${r?.lv || 0}${r?.miss ? ` · quên ${r.miss} lần` : ''}${r?.due ? ` · ôn lại ${r.due}` : ''}`; }).join('\n') + '\n\nHãy giúp tôi giảng lại và kiểm tra các ý dưới mức L3, hỏi từng câu và chờ tôi trả lời.'; }
+
+/* ---------- Tiến độ ---------- */
+const weakCards = cs => cs.filter(c => { const r = S.prog[c.id]; return r?.lv && (r.lv < 3 || r.miss > 1); }).sort((a, b) => S.prog[a.id].lv - S.prog[b.id].lv || S.prog[b.id].miss - S.prog[a.id].miss);
+function drawProgress() {
+  const cs = cardsAll(), day = C.today(), days = [...Array(14)].map((_, i) => C.addDays(day, i)), n = days.map((d, i) => cs.filter(c => { const r = S.prog[c.id]; return r?.lv && (i ? r.due === d : r.due <= d); }).length), mx = Math.max(1, ...n), done = new Set(); Object.values(S.prog).forEach(r => (r.h || []).forEach(h => done.add(h[0])));
+  let streak = 0; for (let d = done.has(day) ? day : C.addDays(day, -1); done.has(d); d = C.addDays(d, -1)) streak++;
+  const cnt = l => [0, 1, 2, 3, 4, 5].map(v => l.filter(c => (S.prog[c.id]?.lv || 0) === v).length), sum = cnt(cs), good = sum[3] + sum[4] + sum[5], bar = l => { const k = cnt(l); return `<div class="stack">${[5, 4, 3, 2, 1].map(v => `<i style="width:${k[v] / (l.length || 1) * 100}%;background:var(--l${v})" title="L${v}: ${k[v]}"></i>`).join('')}</div>`; }, weak = weakCards(cs);
+  $('#progress').innerHTML = `<div class="page"><h2>${cs.length ? `Tự giải thích được ${good}/${cs.length} ý` : 'Chưa có dữ liệu học'}</h2><p class="dim">${streak ? `Đang ôn liên tục ${streak} ngày.` : 'Bắt đầu ôn để thấy tiến độ theo từng sơ đồ.'}</p>
+   ${live().map(r => [r, C.cardsOf(r.data)]).filter(x => x[1].length).map(([r, l]) => `<div style="margin:16px 0"><div class="row" style="margin-bottom:5px"><b class="grow">${esc(r.data.root.title)}</b><button class="g sm" data-act="studymap" data-id="${r.id}">Ôn</button></div>${bar(l)}</div>`).join('')}
+   <div class="key">${[1, 2, 3, 4, 5].map(v => `<span><i style="background:var(--l${v})"></i>L${v} ${LV[v]}: ${sum[v]}</span>`).join('')}<span><i style="background:var(--line)"></i>Chưa ôn: ${sum[0]}</span></div>
+   <p class="sec" style="margin-top:30px">Số ý đến hạn trong 14 ngày tới</p><div class="days">${days.map((d, i) => `<div><span>${n[i] || ''}</span><i style="height:${n[i] / mx * 75}%"></i><span>${i ? +d.slice(8) : 'Nay'}</span></div>`).join('')}</div>
+   <div class="row" style="margin-top:30px"><p class="sec grow" style="margin:0">Ý còn yếu</p>${weak.length ? '<button data-act="copyweak">Sao chép cho Claude kiểm tra</button>' : ''}</div><div>${weak.slice(0, 30).map(weakRow).join('') || '<p class="dim">Chưa có ý nào bị đánh dấu yếu.</p>'}</div></div>`;
+}
+function setMode(m) { stopEdit(); S.mode = m; body.dataset.mode = m; $('#mapView').hidden = m !== 'map'; $('#study').hidden = m !== 'study'; $('#progress').hidden = m !== 'progress'; document.querySelectorAll('#tabs button').forEach(b => { b.classList.toggle('on', b.dataset.v === m); b.setAttribute('aria-current', b.dataset.v === m); }); if (m === 'study') drawStudy(); if (m === 'progress') drawProgress(); if (m === 'map') draw(); }
+
+/* ---------- Tìm kiến thức ---------- */
+function search() {
+  dialog('Tìm trong toàn bộ kiến thức', '<input id="sq" type="search" placeholder="Gõ không dấu cũng được, ví dụ: tieu cau" aria-label="Từ khóa" autocomplete="off"><div id="sr"></div>'); const q = $('#sq'); q.focus(); let i = 0;
+  const items = []; live().forEach(r => C.walk(r.data.root, (n, p, path) => { const s = C.splitNotes(n.notes); items.push({ r, n, path, body: s.body, t: C.fold(n.title), b: C.fold(s.body), k: s.kid.toLowerCase() }); }));
+  const run = () => { const w = C.fold(q.value).split(' ').filter(Boolean); if (!w.length) { $('#sr').innerHTML = ''; return; } const f = items.map(x => ({ x, s: w.every(k => x.t.includes(k)) ? 3 : w.every(k => (x.t + ' ' + x.b + ' ' + x.k).includes(k)) ? 1 : 0 })).filter(o => o.s).sort((a, b) => b.s - a.s || (b.x.r.id === S.cur) - (a.x.r.id === S.cur)).slice(0, 40);
+    $('#sr').innerHTML = f.map((o, j) => `<button class="res ${j === i ? 'on' : ''}" data-act="goto" data-m="${o.x.r.id}" data-id="${o.x.n.id}"><b>${esc(o.x.n.title)}</b><br><span class="sm dim">${esc([o.x.r.data.root.title, ...o.x.path.slice(0, -1)].join(' › '))}${o.x.body ? '<br>' + esc(o.x.body.slice(0, 110)) : ''}</span></button>`).join('') || '<p class="dim">Không tìm thấy</p>'; $('.res.on')?.scrollIntoView({ block: 'nearest' }); };
+  q.oninput = () => { i = 0; run(); }; q.onkeydown = e => { if (/ArrowDown|ArrowUp/.test(e.key)) { e.preventDefault(); i = Math.max(0, Math.min(document.querySelectorAll('.res').length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))); run(); } if (e.key === 'Enter' && !e.isComposing) $('.res.on')?.click(); };
+}
+
+/* ---------- Nhập, xuất, lịch sử ---------- */
+const fname = t => t.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 100);
+function exportBox(id = S.cur) {
+  const r = S.maps.get(id); dialog('Xuất và sao lưu', `${r ? `<p>Sơ đồ <b>${esc(r.data.root.title)}</b></p><div class="row"><button class="p" id="xj">File sao lưu JSON</button><button id="xm">Markdown</button>${id === S.cur ? '<button id="xp">Ảnh PNG</button>' : ''}</div><p class="sm dim">JSON giữ đủ ghi chú, ảnh, liên kết. Ảnh PNG chụp các nhánh đang mở.</p>` : ''}<hr style="width:100%;border:0;border-top:1px solid var(--line)"><p>Toàn bộ thư viện</p><div class="row"><button id="xa">Sao lưu tất cả sơ đồ và tiến độ</button></div>`);
+  if (r) { $('#xj').onclick = () => download(fname(r.data.root.title) + '.mindmap.json', JSON.stringify(C.hydrate(r.data, S.blobs)), 'application/json'); $('#xm').onclick = () => download(fname(r.data.root.title) + '.md', C.toMarkdown(r.data.root), 'text/markdown'); if ($('#xp')) $('#xp').onclick = () => png().catch(e => toast('Không tạo được ảnh: ' + e.message)); }
+  $('#xa').onclick = () => download(`MindMap Studio - ${C.today()}.library.json`, JSON.stringify({ kind: 'mindmap-library', version: 1, folders: S.folders.map(({ id, name, parentId }) => ({ id, name, parentId })), maps: live().map(x => ({ folderId: x.folderId, data: C.hydrate(x.data, S.blobs) })), cards: S.prog }), 'application/json');
+}
+async function importFiles(files) {
+  let n = 0, last; for (const f of files) try {
+    const t = await f.text(); if (/\.(md|txt)$/i.test(f.name)) { capture(t); return; }
+    const d = JSON.parse(t), list = d.kind === 'mindmap-library' ? d.maps : [{ data: d }];
+    if (d.kind === 'mindmap-library') { for (const x of d.folders || []) if (!S.folders.some(y => y.id === x.id)) S.folders.push({ id: String(x.id), name: String(x.name), parentId: x.parentId ?? null }); S.prog = C.mergeProgress(S.prog, d.cards); host.progressDirty = Date.now(); await DB.set('prog', S.prog); await saveFolders(); }
+    for (const x of list) {
+      const m = C.normalizeMap(x.data), heavy = new Map(); C.dehydrate(m, heavy); for (const [id, v] of heavy) await addBlob(id, v); let r = S.maps.get(m.id);
+      if (r && !r.deleted) { if (!C.sameContent(r.data, m)) { await DB.snapshot(r.id, r.data, 'Trước khi nhập file'); r.data = C.mergeMaps(null, r.data, m).map; touchRec(r); toast(`"${m.root.title}" đã có sẵn: đã gộp hai bản`); } }
+      else { r = { id: m.id, data: m, folderId: x.folderId || null, dirty: true }; S.maps.set(m.id, r); touchRec(r); } last = m.id; n++;
+    }
+  } catch (e) { toast(`Không nhập được ${f.name}: ${e instanceof SyntaxError ? 'tệp hỏng' : e.message}`); }
+  if (n) { await flush(); openMap(last); setMode('map'); toast(`Đã nhập ${n} sơ đồ`); }
+}
+async function history(id = S.cur) {
+  const r = S.maps.get(id); if (!r) return; const l = (await DB.snaps(id)).reverse(); dialog('Lịch sử phiên bản', `<p class="dim sm">Trang tự giữ 30 bản gần nhất trên máy này: trước khi nhận bài học, trước khi gộp, và mỗi ngày mở sơ đồ. Khôi phục không làm mất bản hiện tại.</p>${l.map((s, i) => `<div class="att"><span class="grow">${new Date(s.at).toLocaleString('vi-VN')}<br><span class="sm dim">${esc(s.why)} · ${C.count(s.data.root)} chủ đề</span></span><button data-r="${i}">Khôi phục</button></div>`).join('') || '<p>Chưa có bản nào.</p>'}`);
+  $('#dlg').querySelectorAll('[data-r]').forEach(b => b.onclick = async () => { const s = l[b.dataset.r]; await DB.snapshot(id, r.data, 'Trước khi khôi phục'); if (S.cur !== id) openMap(id); close(); edit(() => { rec().data.root = structuredClone(s.data.root); }); S.sel = [root().id]; draw(false); fit(); drawSide(); toast('Đã khôi phục', 'Hoàn tác', () => step(S.undo, S.redo)); });
+}
+async function png() {
+  const vs = visible(), ps = [...S.pos.values()], pad = 40, x0 = Math.min(...ps.map(p => p.x)) - pad, y0 = Math.min(...ps.map(p => p.y)) - pad, w = Math.max(...ps.map(p => p.x + p.w)) + pad - x0, h = Math.max(...ps.map(p => p.y + p.h)) + pad - y0, k = Math.min(2, 15000 / w, 15000 / h, Math.sqrt(6e7 / (w * h)));
+  const c = document.createElement('canvas'); c.width = w * k; c.height = h * k; const x = c.getContext('2d'), cs = getComputedStyle(document.documentElement), col = v => cs.getPropertyValue(v).trim(); x.scale(k, k); x.translate(-x0, -y0); x.fillStyle = col('--bg'); x.fillRect(x0, y0, w, h);
+  for (const v of vs) if (v.p) { const p = S.pos.get(v.n.id), q = S.pos.get(v.p.id), a = p.side > 0 ? q.x + q.w : q.x, b = p.side > 0 ? p.x : p.x + p.w, m = (a + b) / 2; x.strokeStyle = v.c; x.lineWidth = 2.2; x.beginPath(); x.moveTo(a, q.y + q.h / 2); x.bezierCurveTo(m, q.y + q.h / 2, m, p.y + p.h / 2, b, p.y + p.h / 2); x.stroke(); }
+  for (const v of vs) {
+    const p = S.pos.get(v.n.id), e = els.get(v.n.id), s = getComputedStyle(e), er = e.getBoundingClientRect(), z = S.view.k; x.beginPath(); x.roundRect(p.x, p.y, p.w, p.h, 11); x.fillStyle = s.backgroundColor; x.fill(); x.strokeStyle = v.c; x.lineWidth = 1.6; x.stroke();
+    for (const im of e.querySelectorAll('img')) { const r = im.getBoundingClientRect(), X = p.x + (r.left - er.left) / z, Y = p.y + (r.top - er.top) / z, W = r.width / z, H = r.height / z, f = Math.min(W / im.naturalWidth, H / im.naturalHeight); x.fillStyle = '#fff'; x.fillRect(X, Y, W, H); if (f > 0 && isFinite(f)) x.drawImage(im, X + (W - im.naturalWidth * f) / 2, Y + (H - im.naturalHeight * f) / 2, im.naturalWidth * f, im.naturalHeight * f); }
+    for (const t of e.querySelectorAll('.t,.nt')) { const ts = getComputedStyle(t), fs = parseFloat(ts.fontSize), lh = parseFloat(ts.lineHeight) || fs * 1.35, r = t.getBoundingClientRect(), W = r.width / z + 1; x.font = `${ts.fontWeight} ${fs}px ${ts.fontFamily}`; x.fillStyle = S.prefs.hide && e.classList.contains('cov') ? 'transparent' : ts.color; x.textBaseline = 'middle'; let Y = p.y + (r.top - er.top) / z + lh / 2; const X = p.x + (r.left - er.left) / z;
+      for (const para of t.textContent.split('\n')) { let line = ''; for (const wd of para.split(' ')) { const nx = line ? line + ' ' + wd : wd; if (x.measureText(nx).width > W && line) { x.fillText(line, X, Y); Y += lh; line = wd; } else line = nx; } x.fillText(line, X, Y); Y += lh; } }
+  }
+  const b = await new Promise(o => c.toBlob(o, 'image/png')); if (!b) throw new Error('sơ đồ quá lớn, hãy thu bớt nhánh'); download(fname(root().title) + '.png', b);
+}
+
+/* ---------- Google Drive ---------- */
+const host = { get maps() { return S.maps; }, get folders() { return S.folders; }, get blobs() { return S.blobs; }, get progress() { return S.prog; }, progressDirty: 0, progressMd5: '', ignored: new Set(),
+  saveMap: r => DB.putMap(r), saveBlob: addBlob, saveFolders, saveProgress: async p => { S.prog = p; await DB.set('prog', p); }, snapshot: DB.snapshot, dropMap, onRemote: r => { if (r.id === S.cur) { S.undo = []; S.redo = []; } } };
+let busy = false, err = '';
+function setSync() {
+  const b = $('#sync'), wait = [...S.maps.values()].some(r => r.dirty || r.moved || r.deleted) || host.progressDirty, on = G.connected();
+  const [c, t] = !S.prefs.root ? ['', 'Chỉ lưu trên máy này'] : busy ? ['busy', 'Đang đồng bộ…'] : err ? ['err', err] : !on ? ['wait', wait ? 'Có thay đổi, bấm để đồng bộ' : 'Bấm để nối lại Drive'] : !navigator.onLine ? ['wait', 'Mất mạng, đã lưu trên máy'] : wait ? ['wait', 'Chờ đồng bộ'] : ['ok', 'Đã đồng bộ Drive'];
+  b.className = c; b.lastElementChild.textContent = t; b.title = t;
+}
+async function sync(manual = false) {
+  if (busy || !S.prefs.root || !G.connected() || !navigator.onLine) return setSync(); if (editing || g?.drag) return soon(4000);
+  busy = true; err = ''; setSync(); await flush();
+  try {
+    const cur = S.cur, before = rec()?.data, r = await G.syncAll(host, S.prefs.root.id); S.prefs.last = Date.now(); savePrefs(); await DB.set('progDirty', host.progressDirty);
+    if (rec() && rec().data !== before) { S.sel = S.sel.filter(id => node(id)); if (!S.sel.length) S.sel = [root().id]; if (S.focus && !node(S.focus)) S.focus = null; if (!editing) draw(); }
+    if (!cur && live().length) openMap(live().sort((a, b) => (b.opened || 0) - (a.opened || 0) || (a.data.updatedAt < b.data.updatedAt ? 1 : -1))[0].id);
+    drawSide(); if (S.mode === 'progress') drawProgress(); if (S.mode === 'study' && !st) drawStudy();
+    if (r.merged.length) { const k = r.merged.flatMap(m => m.notes.map(n => ({ ...n, map: m }))); toast(`Đã gộp thay đổi từ hai máy: ${r.merged.map(m => m.title).join(', ')}`, k.length ? `Xem ${k.length} chỗ` : '', () => dialog('Chỗ cần xem lại sau khi gộp', `<p class="dim sm">Không có nội dung nào bị bỏ. Hai bản trước khi gộp nằm trong Lịch sử phiên bản.</p>${k.map(n => `<button class="weak" data-act="goto" data-m="${n.map.id}" data-id="${n.id}"><span><b>${esc(n.title)}</b><br><span class="sm dim">${esc(n.why)}</span></span></button>`).join('')}`), 12000); }
+    else if (manual) toast(r.down || r.up ? `Đã đồng bộ: nhận ${r.down}, gửi ${r.up} sơ đồ` : 'Mọi thứ đã khớp với Drive', '', null, 2500); if (r.removed.length) toast(`Đã gỡ theo Drive: ${r.removed.join(', ')}`);
+  } catch (e) { console.error(e); err = e.auth ? '' : e instanceof TypeError ? 'Mạng gián đoạn, sẽ thử lại' : e.message; if (!e.auth) soon(60000); }
+  busy = false; setSync(); if (!err && [...S.maps.values()].some(r => r.dirty)) soon();
+}
+async function connect() {
+  const v = $('#cid') ? $('#cid').value.trim() : S.prefs.clientId; if (!/^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(v)) return toast('Mã Client ID chưa đúng. Mã kết thúc bằng .apps.googleusercontent.com');
+  S.prefs.clientId = v; savePrefs(); try { await G.connect(v, S.prefs.email); err = ''; if (!S.prefs.email) S.prefs.email = await G.whoami(); if (!S.prefs.root) { const f = await G.findRoot(); if (f) S.prefs.root = { id: f.id, name: f.name }; } savePrefs(); if (S.prefs.root) { close(); sync(true); } else driveBox(); } catch (e) { toast(e.message, '', null, 8000); } setSync();
+}
+function driveBox() {
+  const p = S.prefs, on = G.connected(); G.prepare().catch(() => {});
+  dialog('Google Drive', `${on ? `<p>Đã kết nối <b>${esc(p.email)}</b></p>` : ''}
+   ${on ? `<p>${p.root ? `Sơ đồ được lưu tại thư mục <b>${esc(p.root.name)}</b>${p.last ? `<br><span class="dim sm">Đồng bộ gần nhất ${new Date(p.last).toLocaleString('vi-VN')}</span>` : ''}` : 'Chưa tìm thấy thư mục sơ đồ. Hãy chọn thư mục trên Shared Drive.'}</p><div class="row">${p.root ? '<button class="p" data-act="syncnow">Đồng bộ ngay</button>' : ''}<button data-act="pickroot">${p.root ? 'Đổi thư mục' : 'Chọn thư mục Shared Drive'}</button>${p.root ? '' : '<button data-act="mkroot">Tạo thư mục mới trong My Drive</button>'}</div>
+   <label class="ck"><input type="checkbox" id="au" ${p.auto ? 'checked' : ''}><span>Tự đồng bộ khi có thay đổi</span></label><p class="sm dim">Google chỉ cho mỗi lần kết nối khoảng 1 giờ. Hết giờ, nút trạng thái chuyển vàng, bấm một lần là nối lại. Trong lúc đó mọi thay đổi vẫn được lưu trên máy.</p>`
+    : `<label for="cid">OAuth Client ID</label><input id="cid" value="${esc(p.clientId)}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"><p class="sm dim">Dùng đúng mã của trang cũ để thấy ngay các sơ đồ đã có. Không nhập mật khẩu hay Client Secret.</p><button class="p" data-act="connect">Kết nối tài khoản Google</button>
+   <details><summary>Lần đầu dùng ở địa chỉ này</summary><p class="sm" style="margin-top:8px">Mở Google Cloud Console → APIs &amp; Services → Credentials → chọn Client ID đang dùng → mục Authorized JavaScript origins → Add URI, dán địa chỉ sau rồi Save:</p><p class="row"><code>${esc(location.origin)}</code><button data-act="copyorigin">Sao chép</button></p></details>`}`);
+  if ($('#au')) $('#au').onchange = e => { p.auto = e.target.checked; savePrefs(); };
+}
+
+/* ---------- Lệnh ---------- */
+const here = e => { const r = e.target.closest('button').getBoundingClientRect(); return [r.left, r.bottom + 4]; };
+const A = {
+  side: () => body.classList.toggle('noside'), info: () => { body.classList.toggle('noinfo'); draw(); }, mode: (e, b) => { if (b.dataset.v === 'study') { S.scope = {}; if (!st?.list[st.i]) st = null; } setMode(b.dataset.v); }, close, search,
+  sync: () => { if (!S.prefs.root || !S.prefs.clientId) driveBox(); else if (!G.connected()) connect(); else sync(true); }, syncnow: () => { close(); sync(true); }, connect, copyorigin: () => copy(location.origin, 'Đã chép địa chỉ'),
+  pickroot: async () => { const d = $('#dlg'); d.close(); try { const f = await G.pickFolder(S.prefs.clientId); if (f) { if (S.prefs.root && S.prefs.root.id !== f.id) { for (const r of S.maps.values()) { r.driveId = r.md5 = r.cayId = r.base = undefined; r.dirty = true; } S.folders.forEach(x => { x.driveId = undefined; }); await saveFolders(); } S.prefs.root = f; savePrefs(); sync(true); } } catch (e) { toast('Không mở được bảng chọn: ' + e.message); } },
+  mkroot: async () => { try { const f = await G.mkdir('MindMap Studio'); S.prefs.root = { id: f.id, name: f.name }; savePrefs(); close(); sync(true); } catch (e) { toast(e.message); } },
+  menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('.json,.md,.txt', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys]].filter(i => i !== undefined)),
+  open: (e, b) => { openMap(b.dataset.id); setMode('map'); }, folder: (e, b) => { S.prefs.closed[b.dataset.id] = !S.prefs.closed[b.dataset.id]; savePrefs(); drawSide(); }, newmap: () => newMap(), newfolder: () => newFolder(), mapmenu: (e, b) => mapMenu(b.dataset.id, ...here(e)), foldermenu: (e, b) => folderMenu(b.dataset.id, ...here(e)),
+  capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('.md,.txt', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; preview(); }), capok: capOk,
+  copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, undo: () => step(S.undo, S.redo), redo: () => step(S.redo, S.undo), del: remove,
+  hide: () => { S.prefs.hide = !S.prefs.hide; S.reveal.clear(); savePrefs(); draw(); if (S.prefs.hide) toast('Đã che các ý. Tự nhớ lại rồi bấm từng ý để mở.'); },
+  viewmenu: e => { const t = (k, on, off) => [S.prefs[k] ? off : on, () => { S.prefs[k] = !S.prefs[k]; savePrefs(); draw(); if (k === 'both') fit(); }]; menu(...here(e), [t('both', 'Bố cục hai bên', 'Bố cục một bên'), t('notes', 'Hiện ghi chú trên sơ đồ', 'Ẩn ghi chú trên sơ đồ'), t('levels', 'Hiện mức nhớ', 'Ẩn mức nhớ'), null, ['Mở tất cả nhánh', () => foldTo(99)], ['Chỉ hiện cấp 1', () => foldTo(1)], ['Hiện đến cấp 2', () => foldTo(2)], ['Hiện đến cấp 3', () => foldTo(3)]]); },
+  zoom: (e, b) => +b.dataset.v ? zoomAt(S.view.k * (b.dataset.v > 0 ? 1.2 : 1 / 1.2)) : zoomAt(1), fit, unfocus: () => { const f = S.focus; S.focus = null; draw(false); show(f, true); }, fold: (e, b) => fold(b.closest('.n').dataset.id),
+  openlink: (e, b) => { const l = node(b.closest('.n').dataset.id).attachments.filter(a => a.kind === 'link' && C.safeUrl(a.url)), go = a => open(a.url, '_blank', 'noopener'); if (l.length === 1) go(l[0]); else if (l.length) menu(...here(e), l.map(a => [a.name, () => go(a)])); },
+  color: (e, b) => edit(() => S.sel.forEach(id => { node(id).color = b.dataset.v || null; })), zoomimg: (e, b) => lightbox(b.dataset.id), attmenu: (e, b) => attMenu(b.dataset.id, ...here(e)),
+  link: () => { const id = primary(); dialog('Thêm liên kết', '<label>Địa chỉ<input id="lu" type="url" placeholder="https://…"></label><label>Tên hiển thị<input id="ln" placeholder="Guideline, bài báo, tài liệu Drive…"></label><div class="df"><button class="p" id="lo">Thêm</button></div>'); $('#lu').focus(); $('#lo').onclick = () => { const url = C.safeUrl($('#lu').value.trim()); if (!url) return toast('Địa chỉ cần bắt đầu bằng https://'); const name = $('#ln').value.trim() || new URL(url).hostname; close(); edit(() => { (node(id).attachments ||= []).push({ id: C.uid(), name, kind: 'link', url }); }); }; },
+  studybranch: () => study({ map: S.cur, branch: primary() }), studymap: (e, b) => study({ map: b.dataset.id }), start: () => start(), startx: () => start(true), reveal: () => { st.open = true; drawStudy(); }, grade: (e, b) => gradeCard(+b.dataset.v), endstudy: () => { st = null; drawStudy(); }, goto: (e, b) => { close(); goTo(b.dataset.m, b.dataset.id); },
+  copyresult: () => copy(resultText(st.log.map(l => l.c), 'Kết quả ôn tập'), 'Đã chép kết quả. Dán cho Claude.'), copyweak: () => copy(resultText(weakCards(cardsAll()).slice(0, 30), 'Các ý còn yếu'), 'Đã chép các ý yếu. Dán cho Claude.'),
+};
+function keys() { dialog('Phím tắt', `<div class="keys">${[['Tab', 'Thêm nhánh con'], ['Enter', 'Thêm nhánh cùng cấp'], ['Gõ chữ', 'Thay tên nhánh đang chọn'], ['F2 / bấm đúp', 'Sửa tên'], ['Phím cách', 'Thu hoặc mở nhánh'], ['Mũi tên', 'Di chuyển giữa các nhánh'], ['Alt + ↑ ↓', 'Đổi thứ tự nhánh'], ['Shift + bấm', 'Chọn nhiều nhánh'], ['⌘Z / ⌘⇧Z', 'Hoàn tác / làm lại'], ['⌘C ⌘X ⌘V', 'Sao chép, cắt, dán nhánh hoặc ảnh'], ['⌘K', 'Tìm trong toàn bộ kiến thức'], ['⌘0', 'Vừa màn hình'], ['Khi ôn', 'Phím cách mở đáp án, 1–4 để chấm']].map(([a, b]) => `<kbd>${a}</kbd><span>${b}</span>`).join('')}</div>`); }
+document.addEventListener('click', e => { if (!e.target.closest('#pop') && !e.target.closest('[data-act]')) $('#pop').hidden = true; const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; $('#pop').hidden = true; A[b.dataset.act]?.(e, b); });
+addEventListener('beforeunload', e => { stopEdit(); if (document.activeElement?.id === 'nt') document.activeElement.blur(); if (pending.size) { flush(); e.preventDefault(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); if (S.prefs.auto) sync(); } else if (Date.now() - S.prefs.last > 60000 && S.prefs.auto) sync(); });
+addEventListener('online', () => { setSync(); soon(1000); }); addEventListener('offline', setSync); setInterval(() => { setSync(); if (!document.hidden && S.prefs.auto && Date.now() - S.prefs.last > 180000) sync(); }, 30000);
+// Hai thẻ trình duyệt cùng mở sẽ ghi đè nhau: thẻ mở sau được dùng, thẻ trước dừng lại.
+const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { await flush(); clearTimeout(syncT); S.prefs.auto = false; busy = true; body.innerHTML = '<div class="empty"><h2>MindMap Studio đang mở ở thẻ khác</h2><p>Dữ liệu ở thẻ này đã được lưu.</p><button class="p" onclick="location.reload()">Dùng ở thẻ này</button></div>'; };
+
+(async function boot() {
+  if (innerWidth < 1080) body.classList.add('noinfo'); if (innerWidth < 820) body.classList.add('noside');
+  try {
+    ch.postMessage('mở'); await new Promise(r => setTimeout(r, 120)); await DB.openStore(); const [p, f, c, maps, bl, pr, pd] = await Promise.all([DB.get('prefs'), DB.get('folders'), DB.get('cur'), DB.allMaps(), DB.allBlobs(), DB.get('prog'), DB.get('progDirty')]);
+    Object.assign(S.prefs, p); S.folders = f || []; S.blobs = bl; S.prog = pr || {}; host.progressDirty = pd || 0; maps.forEach(m => S.maps.set(m.id, m)); S.cur = S.maps.get(c) && !S.maps.get(c).deleted ? c : live()[0]?.id || null;
+  } catch (e) { toast('Trình duyệt không cho lưu dữ liệu (có thể do chế độ ẩn danh): ' + e.message, '', null, 15000); }
+  setMode('map'); drawSide(); if (S.cur) { openMap(S.cur); const r = rec(), last = (await DB.snaps(r.id)).at(-1); if (!last || C.today(new Date(last.at)) !== C.today()) DB.snapshot(r.id, r.data, 'Khi mở trong ngày'); } else body.classList.remove('noside'); setSync();
+  if (S.prefs.root) { G.prepare().catch(() => {}); sync(); } if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

@@ -1,0 +1,3 @@
+node_modules/
+*.mindmap.json
+*.library.json

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>MindMap Studio</title>
+<link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f5c5e">
+<script>document.documentElement.dataset.theme=localStorage.getItem('mm-theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark')</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <button class="ic" data-act="side" aria-label="Thư viện"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+  <h1 id="title">MindMap Studio</h1>
+  <nav id="tabs" aria-label="Chế độ">
+    <button data-act="mode" data-v="map">Sơ đồ</button><button data-act="mode" data-v="study">Ôn tập <b id="dueN"></b></button><button data-act="mode" data-v="progress">Tiến độ</button>
+  </nav>
+  <button id="sync" data-act="sync"><i></i><span>Chỉ lưu trên máy này</span></button>
+  <button class="ic" data-act="search" aria-label="Tìm kiến thức" title="Tìm kiến thức (⌘K)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
+  <button class="ic" data-act="menu" aria-label="Thêm lựa chọn"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button>
+</header>
+<div id="app">
+  <aside id="side" aria-label="Thư viện"></aside>
+  <main id="main">
+    <section id="mapView">
+      <div id="bar" role="toolbar" aria-label="Công cụ sơ đồ"></div>
+      <div id="crumb"></div>
+      <div id="board" tabindex="0" aria-label="Sơ đồ tư duy"><div id="stage"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div><div id="drop"></div></div>
+      <div id="zoom"><button data-act="zoom" data-v="-1" aria-label="Thu nhỏ">−</button><button data-act="zoom" data-v="0" id="zv" title="Về 100%">100%</button><button data-act="zoom" data-v="1" aria-label="Phóng to">+</button><button data-act="fit" title="Vừa màn hình">Vừa</button></div>
+    </section>
+    <section id="study" hidden></section>
+    <section id="progress" hidden></section>
+  </main>
+  <aside id="info" aria-label="Chi tiết nhánh"></aside>
+</div>
+<div id="pop" hidden></div>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="file" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
