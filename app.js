@@ -669,10 +669,21 @@ function setMode(m) { stopEdit(); closeNote(); S.mode = m; body.dataset.mode = m
 
 /* ---------- Tìm kiến thức ---------- */
 function search() {
-  dialog('Tìm trong toàn bộ kiến thức', '<input id="sq" type="search" placeholder="Gõ không dấu cũng được, ví dụ: tieu cau" aria-label="Từ khóa" autocomplete="off"><div id="sr"></div>'); const q = $('#sq'); q.focus(); let i = 0;
-  const items = []; live().forEach(r => C.walk(r.data.root, (n, p, path) => { const s = C.splitNotes(n.notes); items.push({ r, n, path, body: s.body, t: C.fold(n.title), b: C.fold(s.body), k: s.kid.toLowerCase() }); }));
-  const run = () => { const w = C.fold(q.value).split(' ').filter(Boolean); if (!w.length) { $('#sr').innerHTML = ''; return; } const f = items.map(x => ({ x, s: w.every(k => x.t.includes(k)) ? 3 : w.every(k => (x.t + ' ' + x.b + ' ' + x.k).includes(k)) ? 1 : 0 })).filter(o => o.s).sort((a, b) => b.s - a.s || (b.x.r.id === S.cur) - (a.x.r.id === S.cur)).slice(0, 40);
-    $('#sr').innerHTML = f.map((o, j) => `<button class="res ${j === i ? 'on' : ''}" data-act="goto" data-m="${o.x.r.id}" data-id="${o.x.n.id}"><b>${esc(o.x.n.title)}</b><br><span class="sm dim">${esc([o.x.r.data.root.title, ...o.x.path.slice(0, -1)].join(' › '))}${o.x.body ? '<br>' + esc(o.x.body.slice(0, 110)) : ''}</span></button>`).join('') || '<p class="dim">Không tìm thấy</p>'; $('.res.on')?.scrollIntoView({ block: 'nearest' }); };
+  dialog('Tìm trong toàn bộ kiến thức', '<input id="sq" type="search" placeholder="Gõ không dấu cũng được, ví dụ: tieu cau" aria-label="Từ khóa" autocomplete="off"><div id="sf" role="group" aria-label="Lọc theo sticker và việc"></div><p id="sn" class="sm dim" role="status" hidden></p><div id="sr"></div>'); const q = $('#sq'); q.focus(); let i = 0;
+  const items = [], used = new Map(), on = new Set(), inc = k => used.set(k, (used.get(k) || 0) + 1);
+  live().forEach(r => C.walk(r.data.root, (n, p, path) => {
+    const s = C.splitNotes(n.notes), tags = new Set(n.icons || []); if (n.task) tags.add('=' + n.task); if (s.qa.length) tags.add('=qa'); tags.forEach(inc);
+    items.push({ r, n, path, body: s.body, tags, t: C.fold(n.title), b: C.fold(s.body), k: s.kid.toLowerCase() + ' ' + C.fold((n.icons || []).map(ST.nameOf).join(' ')) });
+  }));
+  const FIX = [['=todo', '☐ Việc chưa xong'], ['=done', '☑ Việc đã xong'], ['=qa', '? Có câu hỏi']], ids = ST.GROUPS.flatMap(g => g.items.map(x => x[0])), stks = [...used.keys()].filter(k => k[0] !== '=').sort((a, b) => ids.indexOf(a) - ids.indexOf(b));
+  $('#sf').innerHTML = [...FIX.filter(([k]) => used.has(k)).map(([k, t]) => [k, t, t]), ...stks.map(k => [k, stk(k), ST.nameOf(k)])].map(([k, h, t]) => `<button data-t="${esc(k)}" aria-pressed="false" title="${esc(t)}" aria-label="${esc(t)}, ${used.get(k)} nhánh">${h}<small>${used.get(k)}</small></button>`).join('') + (stks.length ? '' : '<span class="sm dim">Nhánh nào được gắn sticker thì sticker đó hiện ở đây để lọc.</span>');
+  const run = () => {
+    const w = C.fold(q.value).split(' ').filter(Boolean), max = on.size ? 200 : 40; if (!w.length && !on.size) { $('#sr').innerHTML = ''; $('#sn').hidden = true; return; }
+    const all = items.filter(x => [...on].every(k => x.tags.has(k))).map(x => ({ x, s: w.every(k => x.t.includes(k)) ? 3 : w.every(k => (x.t + ' ' + x.b + ' ' + x.k).includes(k)) ? 1 : 0 })).filter(o => o.s).sort((a, b) => b.s - a.s || (b.x.r.id === S.cur) - (a.x.r.id === S.cur)), f = all.slice(0, max);
+    $('#sn').hidden = !all.length; $('#sn').textContent = `${all.length} nhánh${all.length > max ? `, đang hiện ${max} nhánh đầu` : ''}`;
+    $('#sr').innerHTML = f.map((o, j) => `<button class="res ${j === i ? 'on' : ''}" data-act="goto" data-m="${o.x.r.id}" data-id="${o.x.n.id}">${o.x.n.icons?.length ? `<span class="rk">${o.x.n.icons.map(stk).join('')}</span>` : ''}<b>${o.x.n.task ? (o.x.n.task === 'done' ? '☑ ' : '☐ ') : ''}${esc(o.x.n.title)}</b><br><span class="sm dim">${esc([o.x.r.data.root.title, ...o.x.path.slice(0, -1)].join(' › '))}${o.x.body ? '<br>' + esc(o.x.body.slice(0, 110)) : ''}</span></button>`).join('') || '<p class="dim">Không tìm thấy</p>'; $('.res.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  $('#sf').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; const k = b.dataset.t, v = !on.has(k); v ? on.add(k) : on.delete(k); b.setAttribute('aria-pressed', v); i = 0; run(); };
   q.oninput = () => { i = 0; run(); }; q.onkeydown = e => { if (/ArrowDown|ArrowUp/.test(e.key)) { e.preventDefault(); i = Math.max(0, Math.min(document.querySelectorAll('.res').length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))); run(); } if (e.key === 'Enter' && !e.isComposing) $('.res.on')?.click(); };
 }
 

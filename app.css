@@ -183,3 +183,4 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .qx .q{font-size:18px}.qx details p{white-space:pre-wrap}
 @media(max-width:600px){#stk{left:8px;right:8px;width:auto;top:auto;bottom:8px;height:46vh}}
 .n.d0 .tp,.n.d0 .tp.ok{color:#fff}
+#sf{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px;max-height:138px;overflow-y:auto}#sf button{display:flex;align-items:center;gap:5px;min-height:38px;padding:4px 9px;font-size:14px}#sf small{color:var(--dim)}#sf button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}#sn{margin:6px 0 2px}.rk{float:right;display:flex;gap:3px;margin-left:8px}
