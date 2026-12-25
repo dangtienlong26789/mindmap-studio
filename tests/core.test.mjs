@@ -99,3 +99,8 @@ test('bố cục: không chồng nhau, hai bên cân', () => {
   assert.equal(a.length, 5); assert.ok(pos.get('b').x < pos.get('r').x);
   for (const p of a) for (const q of a) if (p !== q) assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y);
 });
+
+test('số hiệu phiên bản khớp với nội dung (chạy node tests/version.mjs nếu lỗi)', async () => {
+  const { stamp } = await import('./version.mjs'), { readFileSync } = await import('node:fs'), h = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), v = stamp();
+  assert.ok(h.includes(`name="version" content="${v}"`)); for (const f of ['app.css', 'app.js', 'core.js', 'drive.js', 'store.js']) assert.ok(h.includes(`${f}?v=${v}"`), f);
+});

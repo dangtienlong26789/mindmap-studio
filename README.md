@@ -4,6 +4,8 @@ Trang sơ đồ tư duy cá nhân để học và ôn tập. Chạy hoàn toàn 
 
 **Kho này chỉ chứa mã trang.** Sơ đồ, ghi chú và ảnh nằm trong trình duyệt và Google Drive của người dùng. Không đưa tệp `.mindmap.json` hay `.library.json` vào đây.
 
+Trước khi đẩy bản mới lên: `node tests/version.mjs` (gắn số hiệu phiên bản để trình duyệt không dùng lại mã cũ).
+
 ## Các phần
 - `core.js`: đọc Markdown và khối `MINDMAP_UPDATE_V1`, bố cục, gộp ba chiều, lịch ôn L0–L5
 - `drive.js`: đồng bộ Google Drive, quyền `drive.file`

@@ -18,6 +18,15 @@ const primary = () => S.sel.at(-1);
 const savePrefs = () => DB.set('prefs', S.prefs);
 
 /* ---------- Thông báo, hộp thoại, menu ---------- */
+/** Trang có thể mở nhiều ngày trên iPad: báo khi đã có bản mới. */
+let newAt = 0;
+async function checkNew(ask = false) {
+  if (!ask && Date.now() - newAt < 6e5) return; newAt = Date.now(); const ver = d => d.querySelector('meta[name=version]')?.content;
+  try {
+    const r = await fetch('./', { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); const v = ver(new DOMParser().parseFromString(await r.text(), 'text/html'));
+    if (v && v !== ver(document)) toast('Đã có bản mới của trang', 'Tải lại', () => location.reload(), 30000); else if (ask) toast('Đang dùng bản mới nhất: ' + ver(document));
+  } catch { if (ask) toast('Chưa kiểm tra được, hãy xem lại kết nối mạng'); }
+}
 function toast(msg, act, fn, ms = 5000) {
   const d = document.createElement('div'); d.append(Object.assign(document.createElement('span'), { textContent: msg }));
   if (act) { const b = Object.assign(document.createElement('button'), { textContent: act }); b.onclick = () => { d.remove(); fn(); }; d.append(b); }
@@ -660,7 +669,7 @@ const A = {
   sync: () => { if (!S.prefs.root || !S.prefs.clientId) driveBox(); else if (!G.connected()) connect(); else sync(true); }, syncnow: () => { close(); sync(true); }, connect, copyorigin: () => copy(location.origin, 'Đã chép địa chỉ'),
   pickroot: async () => { const d = $('#dlg'); d.close(); try { const f = await G.pickFolder(S.prefs.clientId); if (f) { if (S.prefs.root && S.prefs.root.id !== f.id) { for (const r of S.maps.values()) { r.driveId = r.md5 = r.cayId = r.base = undefined; r.dirty = true; } S.folders.forEach(x => { x.driveId = undefined; }); await saveFolders(); } S.prefs.root = f; savePrefs(); sync(true); } } catch (e) { toast('Không mở được bảng chọn: ' + e.message); } },
   mkroot: async () => { try { const f = await G.mkdir('MindMap Studio'); S.prefs.root = { id: f.id, name: f.name }; savePrefs(); close(); sync(true); } catch (e) { toast(e.message); } },
-  menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('.json,.md,.txt', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys]].filter(i => i !== undefined)),
+  menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('.json,.md,.txt', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys], ['Kiểm tra bản mới', () => checkNew(true)]].filter(i => i !== undefined)),
   open: (e, b) => { openMap(b.dataset.id); setMode('map'); }, folder: (e, b) => { S.prefs.closed[b.dataset.id] = !S.prefs.closed[b.dataset.id]; savePrefs(); drawSide(); }, newmap: () => newMap(), newfolder: () => newFolder(), mapmenu: (e, b) => mapMenu(b.dataset.id, ...here(e)), foldermenu: (e, b) => folderMenu(b.dataset.id, ...here(e)),
   capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('.md,.txt', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; preview(); }), capok: capOk,
   copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id, false), noteclose: closeNote, foldall: () => foldTo(1), less: () => foldTo(Math.max(1, levelNow() - 1)), deeper: moreLevel, rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
@@ -677,7 +686,7 @@ const A = {
 function keys() { dialog('Phím tắt', `<div class="keys">${[['Tab', 'Thêm nhánh con'], ['Enter', 'Thêm nhánh cùng cấp'], ['Gõ chữ', 'Thay tên nhánh đang chọn'], ['F2 / bấm đúp', 'Sửa tên'], ['F4', 'Viết ghi chú'], ['Phím cách', 'Thu hoặc mở nhánh'], ['Mũi tên', 'Di chuyển giữa các nhánh'], ['Alt + ↑ ↓', 'Đổi thứ tự nhánh'], ['Shift + bấm', 'Chọn nhiều nhánh'], ['⌘Z / ⌘⇧Z', 'Hoàn tác / làm lại'], ['⌘C ⌘X ⌘V', 'Sao chép, cắt, dán nhánh hoặc ảnh'], ['⌘K', 'Tìm trong toàn bộ kiến thức'], ['⌘0', 'Vừa màn hình'], ['Khi ôn', 'Phím cách mở đáp án, 1–4 để chấm']].map(([a, b]) => `<kbd>${a}</kbd><span>${b}</span>`).join('')}</div>`); }
 document.addEventListener('click', e => { if (!e.target.closest('#pop') && !e.target.closest('[data-act]')) $('#pop').hidden = true; const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; $('#pop').hidden = true; A[b.dataset.act]?.(e, b); });
 addEventListener('beforeunload', e => { stopEdit(); closeNote(); if (R?.rec) e.preventDefault(); if (document.activeElement?.id === 'nt') document.activeElement.blur(); if (pending.size) { flush(); e.preventDefault(); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { noteSave?.(); flush(); if (S.prefs.auto) sync(); } else if (Date.now() - S.prefs.last > 60000 && S.prefs.auto) sync(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkNew(); if (document.hidden) { noteSave?.(); flush(); if (S.prefs.auto) sync(); } else if (Date.now() - S.prefs.last > 60000 && S.prefs.auto) sync(); });
 addEventListener('online', () => { setSync(); soon(1000); }); addEventListener('offline', setSync); setInterval(() => { setSync(); if (!document.hidden && S.prefs.auto && Date.now() - S.prefs.last > 180000) sync(); }, 30000);
 // Hai thẻ trình duyệt cùng mở sẽ ghi đè nhau: thẻ mở sau được dùng, thẻ trước dừng lại.
 const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { if (R?.rec) await finishRec(); await flush(); clearTimeout(syncT); S.prefs.auto = false; busy = true; body.innerHTML = '<div class="empty"><h2>MindMap Studio đang mở ở thẻ khác</h2><p>Dữ liệu ở thẻ này đã được lưu.</p><button class="p" onclick="location.reload()">Dùng ở thẻ này</button></div>'; };
@@ -689,6 +698,6 @@ const ch = new BroadcastChannel('mindmap-studio'); ch.onmessage = async () => { 
     Object.assign(S.prefs, p); S.folders = f || []; S.blobs = bl; S.prog = pr || {}; host.progressDirty = pd || 0; maps.forEach(m => S.maps.set(m.id, m)); S.cur = S.maps.get(c) && !S.maps.get(c).deleted ? c : live()[0]?.id || null;
   } catch (e) { toast('Trình duyệt không cho lưu dữ liệu (có thể do chế độ ẩn danh): ' + e.message, '', null, 15000); }
   setMode('map'); drawSide(); if (S.cur) { openMap(S.cur); const r = rec(), last = (await DB.snaps(r.id)).at(-1); if (!last || C.today(new Date(last.at)) !== C.today()) DB.snapshot(r.id, r.data, 'Khi mở trong ngày'); } else body.classList.remove('noside'); setSync();
-  recoverDraft().catch(() => {});
+  recoverDraft().catch(() => {}); checkNew();
   if (S.prefs.root) { G.prepare().catch(() => {}); sync(); } if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

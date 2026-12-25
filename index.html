@@ -8,7 +8,9 @@
 <link rel="icon" href="icon.svg"><link rel="apple-touch-icon" href="icon.svg"><link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f5c5e">
 <script>document.documentElement.dataset.theme=localStorage.getItem('mm-theme')||(matchMedia('(prefers-color-scheme:light)').matches?'light':'dark')</script>
-<link rel="stylesheet" href="app.css">
+<meta name="version" content="3a3a6a28">
+<link rel="stylesheet" href="app.css?v=3a3a6a28">
+<script type="importmap">{"imports":{"./core.js":"./core.js?v=3a3a6a28","./store.js":"./store.js?v=3a3a6a28","./drive.js":"./drive.js?v=3a3a6a28"}}</script>
 </head>
 <body>
 <header id="top">
@@ -42,6 +44,6 @@
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="file" hidden>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=3a3a6a28"></script>
 </body>
 </html>
