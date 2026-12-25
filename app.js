@@ -103,7 +103,7 @@ function visible() {
   const base = chain.path.length;
   (function go(n, d, c, p, covered) {
     out.push({ n, d, c, p, cov: covered });
-    if (!n.collapsed || n === vr) n.children.forEach((k, i) => go(k, d + 1, colorOf(k, c, i, d + 1), n, covered || d + 1 > base + 1));
+    if (!n.collapsed || (n === vr && vr !== root())) n.children.forEach((k, i) => go(k, d + 1, colorOf(k, c, i, d + 1), n, covered || d + 1 > base + 1));
   })(vr, base, c0 || '#24a68a', null, false);
   return out;
 }
@@ -115,12 +115,12 @@ function nodeHTML(v) {
     + (links || other || audio ? `<div class="bd">${links ? `<button data-act="openlink" title="Mở tài liệu gốc">↗ ${links > 1 ? links + ' tài liệu' : 'Tài liệu'}</button>` : ''}${audio ? `<button data-act="play" title="Nghe ghi âm">♪ ${audio > 1 ? audio + ' ghi âm' : 'Ghi âm'}</button>` : ''}${other ? `<span>▤ ${other}</span>` : ''}</div>` : '')
     + (s.body ? `<button class="ni" data-act="notenode" title="Xem và sửa ghi chú" aria-label="Xem và sửa ghi chú">${svg('note')}</button>` : '')
     + (S.prefs.levels && r?.lv ? `<i class="lv" style="background:var(--l${r.lv})" title="L${r.lv} · ${LV[r.lv]}"></i>` : '')
-    + (n.children.length && n !== viewRoot() ? `<button class="f ${n.collapsed ? '' : 'open'}" data-act="fold" aria-label="${n.collapsed ? 'Mở' : 'Thu'} nhánh">${n.collapsed ? C.count(n) - 1 : '−'}</button>` : '');
+    + (n.children.length && (n !== viewRoot() || n === root()) ? `<button class="f ${n.collapsed ? '' : 'open'}" data-act="fold" aria-label="${n.collapsed ? 'Mở' : 'Thu'} nhánh">${n.collapsed ? C.count(n) - 1 : '−'}</button>` : '');
 }
 let editing = null;
 function draw(keep = true) {
   const r = rec(); $('#title').textContent = r ? r.data.root.title : 'MindMap Studio';
-  if (!r) { els.forEach(e => e.remove()); els.clear(); sigs.clear(); $('#wires').innerHTML = ''; drawInfo(); drawLevels(); return; }
+  if (!r) { els.forEach(e => e.remove()); els.clear(); sigs.clear(); $('#wires').innerHTML = ''; drawInfo(); return; }
   const vs = visible(), live = new Set(vs.map(v => v.n.id)), host = $('#nodes'), old = S.pos, anchor = keep && primary() && old.get(primary());
   for (const [id, e] of els) if (!live.has(id)) { e.remove(); els.delete(id); sigs.delete(id); }
   for (const v of vs) {
@@ -131,11 +131,11 @@ function draw(keep = true) {
     const h = nodeHTML(v); if (sigs.get(v.n.id) !== h) { e.innerHTML = h; sigs.set(v.n.id, h); }
   }
   $('#board').classList.toggle('hide', S.prefs.hide);
-  relayout(vs, anchor); drawBar(); drawInfo(); drawLevels();
+  relayout(vs, anchor); drawBar(); drawInfo();
 }
 function relayout(vs = visible(), anchor) {
   const size = new Map(vs.map(v => { const e = els.get(v.n.id); return [v.n.id, { w: e.offsetWidth, h: e.offsetHeight }]; }));
-  S.pos = C.layout(viewRoot(), id => size.get(id), { both: S.prefs.both });
+  S.pos = C.layout(viewRoot(), id => size.get(id), { both: S.prefs.both, foldRoot: viewRoot() === root() });
   const now = anchor && S.pos.get(primary());
   if (now) { S.view.x += (anchor.x - now.x) * S.view.k; S.view.y += (anchor.y - now.y) * S.view.k; apply(); }
   let d = '';
@@ -200,14 +200,11 @@ function move(ids, to, idx) {
     const p = node(to), k = mark ? p.children.findIndex(c => c.id === mark) : p.children.length; p.children.splice(k, 0, ...ns); if (idx == null) p.collapsed = false; });
 }
 function nudge(d) { const e = at(primary()); if (!e?.parent) return; const i = e.parent.children.indexOf(e.node), j = i + d; if (j < 0 || j >= e.parent.children.length) return; edit(() => { const l = node(e.parent.id).children; [l[i], l[j]] = [l[j], l[i]]; }); }
-function fold(id, v) { const n = node(id); if (!n?.children.length || n === root()) return; n.collapsed = v ?? !n.collapsed; if (n.collapsed) C.walk(n, c => { if (c.children.length) c.collapsed = true; }); if (n.collapsed && !S.sel.every(s => s === id || !C.contains(n, s))) S.sel = [id]; touchRec(rec(), false); const s = S.sel; S.sel = [id]; draw(); if (s[0] !== id) { S.sel = s; draw(); } }
+function fold(id, v) { const n = node(id); if (!n?.children.length) return; n.collapsed = v ?? !n.collapsed; if (n.collapsed) C.walk(n, c => { if (c.children.length) c.collapsed = true; }); if (n.collapsed && !S.sel.every(s => s === id || !C.contains(n, s))) S.sel = [id]; touchRec(rec(), false); flush(); const s = S.sel; S.sel = [id]; draw(); if (s[0] !== id) { S.sel = s; draw(); } }
 /** Cấp tính từ chủ đề đang xem. Thu luôn các tầng bên trong, nên mở lại sẽ chỉ ra từng cấp. */
 const depths = () => { const m = new Map(); (function go(n, d) { m.set(n.id, d); n.children.forEach(c => go(c, d + 1)); })(viewRoot(), 0); return m; };
-const levelNow = () => { const d = depths(); return Math.max(0, ...visible().map(v => d.get(v.n.id))); };
-function afterFold() { const seen = new Set(visible().map(v => v.n.id)); S.sel = S.sel.filter(id => seen.has(id)); if (!S.sel.length) S.sel = [viewRoot().id]; touchRec(rec(), false); draw(false); home(); }
-function foldTo(depth) { if (!rec()) return; const d = depths(); C.walk(viewRoot(), n => { if (n !== viewRoot()) n.collapsed = n.children.length > 0 && d.get(n.id) >= depth; }); afterFold(); }
-function moreLevel() { if (!rec()) return; const d = depths(), shut = visible().map(v => v.n).filter(n => n.collapsed && n.children.length && n !== viewRoot()); if (!shut.length) return; const min = Math.min(...shut.map(n => d.get(n.id))); shut.forEach(n => { if (d.get(n.id) === min) n.collapsed = false; }); afterFold(); }
-function drawLevels() { const b = $('#levels'); b.hidden = !rec(); if (b.hidden) return; const now = levelNow(), max = Math.max(0, ...depths().values()), shut = visible().some(v => v.n.collapsed && v.n.children.length && v.n !== viewRoot()); $('#lvn').textContent = `Cấp ${now}/${max}`; b.querySelector('[data-act=less]').disabled = b.querySelector('[data-act=foldall]').disabled = now <= 1; b.querySelector('[data-act=deeper]').disabled = !shut; }
+function afterFold() { const seen = new Set(visible().map(v => v.n.id)); S.sel = S.sel.filter(id => seen.has(id)); if (!S.sel.length) S.sel = [viewRoot().id]; touchRec(rec(), false); flush(); draw(false); home(); }
+function foldTo(depth) { if (!rec()) return; const d = depths(); if (viewRoot() === root()) root().collapsed = false; C.walk(viewRoot(), n => { if (n !== viewRoot()) n.collapsed = n.children.length > 0 && d.get(n.id) >= depth; }); afterFold(); }
 function copyBranch(cut) { const ids = tops().length ? tops() : [root().id]; S.clip = ids.map(id => structuredClone(node(id))); S.clipText = S.clip.map(n => C.toMarkdown(n)).join('\n'); navigator.clipboard?.writeText(S.clipText).catch(() => {}); toast(cut ? 'Đã cắt nhánh' : 'Đã sao chép nhánh'); if (cut) remove(); }
 function startEdit(id, fresh = false, replace = false) {
   const e = els.get(id), t = e?.querySelector('.t'); if (!t || (S.prefs.hide && e.classList.contains('cov'))) return; stopEdit();
@@ -672,7 +669,7 @@ const A = {
   menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('.json,.md,.txt', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys], ['Kiểm tra bản mới', () => checkNew(true)]].filter(i => i !== undefined)),
   open: (e, b) => { openMap(b.dataset.id); setMode('map'); }, folder: (e, b) => { S.prefs.closed[b.dataset.id] = !S.prefs.closed[b.dataset.id]; savePrefs(); drawSide(); }, newmap: () => newMap(), newfolder: () => newFolder(), mapmenu: (e, b) => mapMenu(b.dataset.id, ...here(e)), foldermenu: (e, b) => folderMenu(b.dataset.id, ...here(e)),
   capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('.md,.txt', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; preview(); }), capok: capOk,
-  copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id, false), noteclose: closeNote, foldall: () => foldTo(1), less: () => foldTo(Math.max(1, levelNow() - 1)), deeper: moreLevel, rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
+  copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id, false), noteclose: closeNote, rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
   recstudy: (e, b) => record(b.dataset.m, b.dataset.id), undo: () => step(S.undo, S.redo), redo: () => step(S.redo, S.undo), del: remove,
   hide: () => { S.prefs.hide = !S.prefs.hide; S.reveal.clear(); savePrefs(); draw(); if (S.prefs.hide) toast('Đã che các ý. Tự nhớ lại rồi bấm từng ý để mở.'); },
   viewmenu: e => { const t = (k, on, off) => [S.prefs[k] ? off : on, () => { S.prefs[k] = !S.prefs[k]; savePrefs(); draw(); if (k === 'both') fit(); }]; menu(...here(e), [t('both', 'Bố cục hai bên', 'Bố cục một bên'), t('notes', 'Hiện ghi chú trên sơ đồ', 'Ẩn ghi chú trên sơ đồ'), t('levels', 'Hiện mức nhớ', 'Ẩn mức nhớ'), null, ['Thu hết về cấp 1', () => foldTo(1)], ['Hiện đến cấp 2', () => foldTo(2)], ['Hiện đến cấp 3', () => foldTo(3)], ['Mở tất cả nhánh', () => foldTo(99)]]); },

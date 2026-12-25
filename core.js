@@ -225,9 +225,9 @@ export function toMarkdown(node, depth = 0) {
 }
 
 /* ---------- Bố cục ---------- */
-export function layout(root, size, { both = false, gapX = 54, gapY = 14 } = {}) {
+export function layout(root, size, { both = false, gapX = 54, gapY = 14, foldRoot = false } = {}) {
   const pos = new Map(), H = new Map();
-  const kids = n => n.collapsed && n !== root ? [] : n.children;
+  const kids = n => n.collapsed && (foldRoot || n !== root) ? [] : n.children;
   const h = n => {
     const ks = kids(n), own = size(n.id).h;
     const v = Math.max(own, ks.reduce((s, c) => s + h(c), 0) + Math.max(0, ks.length - 1) * gapY);
