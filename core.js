@@ -194,8 +194,20 @@ export function findTarget(map, t) {
   const all = [...index(map.root).values()].map(e => e.node), n = all.find(x => splitNotes(x.notes).kid === t) || all.find(x => x.id === t) || (l => l.length === 1 ? l[0] : null)(all.filter(x => key(x.title) === key(t)));
   return n ? { map: map.id, id: n.id, title: n.title } : null;
 }
+/** Tệp cả chuyên đề có một ý ngoài cùng bọc mọi nhánh. Khi đích là chủ đề gốc, ý đó chính là chủ đề gốc chứ không phải một nhánh con.
+ *  Trả về ý bọc ngoài và việc có nên gộp hay không; null nếu không áp dụng được. */
+function shellOf(root, g, kids) {
+  const it = g.nodes[0];
+  if (g.id !== root.id || (g.header && g.header.mode !== 'base') || g.nodes.length !== 1 || !it.children.length) return null;
+  if (key(it.title) === key(root.title) || root.children.some(c => key(c.title) === key(it.title))) return null;
+  const kid = splitNotes(it.notes).kid, owner = kid && kids.get(kid); if (owner && owner !== root) return null;
+  // Sơ đồ đã có nhánh: chỉ gộp khi đây là lần nhập lại, tức ít nhất nửa số nhánh trong tệp đã nằm ngay dưới gốc.
+  const have = new Set(root.children.map(c => key(c.title))), hit = it.children.filter(c => have.has(key(c.title))).length;
+  const again = !!owner || hit * 2 >= it.children.length;
+  return !root.children.length || again ? { title: it.title, count: it.children.length } : null;
+}
 /** Áp nội dung vào BẢN SAO của sơ đồ; giao diện dùng bản sao để xem trước. */
-export function applyCapture(map, parsed, { targetId, policy = 'append', overrides = {}, others = [] } = {}) {
+export function applyCapture(map, parsed, { targetId, policy = 'append', overrides = {}, others = [], unwrap = true } = {}) {
   const next = structuredClone(map), report = [], changes = [], joins = [];
   const idx = index(next.root), kids = new Map();
   for (const { node } of idx.values()) { const k = splitNotes(node.notes).kid; if (k) kids.set(k, node); }
@@ -205,12 +217,13 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
     return { ...r, i, nodes: g.nodes, header: g.header };
   });
   const missing = groups.filter(g => !g.id || !idx.has(g.id));
-  const put = (parent, items, depth, gi) => {
+  let shell = null;
+  const put = (parent, items, depth, gi, into = null) => {
     for (const it of items) {
       const inc = splitNotes(it.notes), warn = [];
-      let ex = parent.children.find(c => key(c.title) === key(it.title));
+      let ex = into || parent.children.find(c => key(c.title) === key(it.title));
       const owner = inc.kid && kids.get(inc.kid);
-      if (owner && owner !== ex) { if (inc.body || it.children.length || key(owner.title) !== key(it.title)) warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
+      if (owner && owner !== ex && !into) { if (inc.body || it.children.length || key(owner.title) !== key(it.title)) warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
       const added = !ex;
       if (!ex) { ex = newNode(it.title); parent.children.push(ex); }
       const old = splitNotes(ex.notes);
@@ -253,7 +266,13 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
     const t = idx.get(g.id).node;
     let items = g.nodes;
     // Bỏ lớp vỏ khi nội dung dán lặp lại đúng tên nút đích.
-    if (items.length === 1 && key(items[0].title) === key(t.title) && items[0].children.length) items = items[0].children;
+    const same = items.length === 1 && key(items[0].title) === key(t.title) && items[0].children.length, sh = groups.length === 1 && shellOf(next.root, g, kids);
+    if (sh) shell = { ...sh, on: unwrap };
+    if (same || (sh && unwrap)) {
+      // Ghi chú, mã và nguồn của lớp vỏ thuộc về chính nút đích.
+      if (items[0].notes.trim()) { put(null, items, 0, g.i, t); continue; }
+      items = items[0].children;
+    }
     put(t, items, 0, g.i);
   }
   for (const { node, j, row } of joins) {
@@ -263,7 +282,7 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
     (node.links ||= []).push({ id: uid(), to: t.id, ...(mapId && { map: mapId }), text: j.text.slice(0, 80) }); row.links++;
     const c = changes.find(x => x.nodeId === node.id); if (c) c.links++; else { row.kind = 'update'; changes.push({ nodeId: node.id, title: node.title, added: false, note: false, corrected: 0, links: 1 }); }
   }
-  return { next, report, changes, groups, missing };
+  return { next, report, changes, groups, missing, shell };
 }
 export function hashText(s) {
   let a = 0x811c9dc5, b = 0x1000193;

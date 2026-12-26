@@ -38,6 +38,16 @@ test('Markdown có tiêu đề # và vỏ trùng tên gốc', () => {
   const x = r.next.root.children.at(-1);
   assert.equal(x.title, 'Xử trí'); assert.equal(x.children[0].children[0].title, 'Liều');
 });
+test('tệp cả chuyên đề vào sơ đồ mới: ý bọc ngoài gộp vào chủ đề gốc', () => {
+  const md = '# TIỀN SẢN GIẬT\n> Tổng quát\n> KID: T-9\n## Tổng quan\n- a\n## Chẩn đoán\n- b', p = C.parseCapture(md), m = C.newMap('TIỀN SẢN GIẬT FINAL'), kids = x => x.next.root.children.map(c => c.title);
+  const r = C.applyCapture(m, p, { targetId: m.root.id });
+  assert.deepEqual(kids(r), ['Tổng quan', 'Chẩn đoán']); assert.equal(r.next.root.title, 'TIỀN SẢN GIẬT FINAL'); assert.equal(r.next.root.notes, 'Tổng quát\nKID: T-9'); assert.deepEqual(r.shell, { title: 'TIỀN SẢN GIẬT', count: 2, on: true });
+  assert.equal(C.applyCapture(r.next, p, { targetId: m.root.id }).changes.length, 0, 'nhập lại không tạo trùng');
+  const q = C.parseCapture('- TSG\n  - Tổng quan\n  - Chẩn đoán\n  - Mới'), n = C.applyCapture(m, C.parseCapture('- TSG\n  - Tổng quan\n  - Chẩn đoán')).next; assert.deepEqual(kids(C.applyCapture(n, q)), ['Tổng quan', 'Chẩn đoán', 'Mới']);
+  const off = C.applyCapture(m, p, { unwrap: false }); assert.deepEqual(kids(off), ['TIỀN SẢN GIẬT']); assert.equal(off.shell.on, false);
+  const old = C.applyCapture(M(), C.parseCapture('- Xử trí\n  - Magie sulfat')); assert.equal(old.shell, null); assert.equal(old.next.root.children.at(-1).title, 'Xử trí');
+  const kept = C.applyCapture(m, C.parseCapture(`<!-- MINDMAP_UPDATE_V1 {"mode":"append","targetId":"${m.root.id}"} -->\n- Cơ chế\n  - x`)); assert.deepEqual(kids(kept), ['Cơ chế']);
+});
 test('tách và ghép ảnh giữ nguyên dữ liệu', () => {
   const m = M(); m.root.attachments = [{ id: 'i', kind: 'image', name: 'x', data: 'data:abc', size: 3 }];
   const orig = structuredClone(m), blobs = new Map();

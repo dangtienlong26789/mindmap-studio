@@ -442,7 +442,7 @@ function pasteText(t) {
 let cap = null;
 function capture(text = '') {
   if (locked()) return;
-  cap = { text, policy: 'append', overrides: {}, target: rec() ? primary() : null, map: S.cur };
+  cap = { text, policy: 'append', unwrap: true, overrides: {}, target: rec() ? primary() : null, map: S.cur };
   dialog('Nhận bài học từ Claude', `<div class="two"><div style="display:grid;gap:10px;align-content:start"><p class="dim sm">Dán nguyên khối Markdown khi chốt phiên học. Nội dung tự vào đúng nhánh theo dữ liệu định vị.</p>
     <div class="row"><button data-act="cappaste">Dán từ bộ nhớ tạm</button><button data-act="capfile">Mở tệp .md</button></div><textarea id="capt" rows="13" aria-label="Nội dung Markdown" placeholder="- Ý chính&#10;  > Giải thích&#10;  > KID: TSG-A1B2C3D4&#10;  > Nguồn: [Buổi 03 · Đọc chi tiết](https://…)">${esc(text)}</textarea>
     <label>Khi nhánh đã có ghi chú<select id="capp"><option value="append">Bổ sung vào ghi chú cũ</option><option value="replace">Đính chính: thay ghi chú cũ</option><option value="keep">Giữ ghi chú cũ, chỉ thêm link và nhánh</option></select></label></div>
@@ -461,16 +461,17 @@ function preview() {
     const topic = p.groups[0].header?.topic || (p.groups[0].nodes.length === 1 && !p.groups[0].header ? p.groups[0].nodes[0].title : 'Chuyên đề mới');
     v.innerHTML = head + (want ? `<p class="warn">Bài học này thuộc sơ đồ "${esc(topic)}", chưa có trên máy. Hãy đồng bộ Drive hoặc nhập file sao lưu trước.</p>` : `<p>Sẽ tạo sơ đồ mới <b>${esc(topic)}</b>.</p>`); cap.topic = topic; ok.disabled = !!want; ok.textContent = 'Tạo sơ đồ mới'; return;
   }
-  const res = cap.res = C.applyCapture(r.data, p, { others: live().filter(x => x !== r).map(x => x.data), targetId: cap.map === S.cur ? cap.target : r.data.root.id, policy: cap.policy, overrides: cap.overrides });
+  const res = cap.res = C.applyCapture(r.data, p, { others: live().filter(x => x !== r).map(x => x.data), targetId: cap.map === S.cur ? cap.target : r.data.root.id, policy: cap.policy, overrides: cap.overrides, unwrap: cap.unwrap });
   const all = [...C.index(r.data.root).values()], hash = C.hashText(cap.text); cap.hash = hash;
   if (r.data.captureLog.some(c => c.sourceHash === hash)) head += '<p class="warn">Khối này đã được nhập trước đó. Nhập lại sẽ không tạo nhánh trùng.</p>';
   const T = { new: ['Mới', '--ok'], update: ['Bổ sung', '--l3'], same: ['Đã có', '--dim'] };
-  v.innerHTML = head + `<p class="sm dim">Sơ đồ: <b>${esc(r.data.root.title)}</b></p>` + res.groups.map(x => {
+  v.innerHTML = head + `<p class="sm dim">Sơ đồ: <b>${esc(r.data.root.title)}</b></p>` + (res.shell ? `<label class="ck"><input type="checkbox" id="capu" ${res.shell.on ? 'checked' : ''}><span>Đặt ${res.shell.count} nhánh trong tệp ngay dưới chủ đề gốc, không thêm tầng "${esc(res.shell.title)}"</span></label>` : '') + res.groups.map(x => {
     const e = x.id && all.find(a => a.node.id === x.id), bad = !e || cap.overrides[x.i];
     return `<div class="g">${e ? '→ ' + esc([...e.path].join(' › ') || 'Chủ đề gốc') : `<span class="warn">Không thấy nhánh "${esc((x.header?.targetPath || []).join(' › '))}". Chọn lại đích:</span>`}${x.how === 'moved' ? ' <span class="warn">(nhánh đã đổi tên hoặc chuyển chỗ, vẫn nhận đúng)</span>' : ''}</div>`
       + (bad || !x.header ? `<select data-ov="${x.i}" aria-label="Nhánh đích"><option value="">Chọn nhánh đích…</option>${all.map(a => `<option value="${a.node.id}" ${a.node.id === x.id ? 'selected' : ''}>${'\u2003'.repeat(a.path.length)}${esc(a.node.title)}</option>`).join('')}</select>` : '')
       + res.report.filter(i => i.group === x.i).map(i => `<div class="i" style="padding-left:${i.depth * 16}px"><span class="tag" style="--c:var(${T[i.kind][1]})">${T[i.kind][0]}</span><span>${esc(i.title)}${i.links ? ' ↗' : ''}${i.corrected ? ' <span class="warn">thay ghi chú</span>' : ''}${i.warn.map(w => `<div class="warn">${esc(w)}</div>`).join('')}</span></div>`).join('');
   }).join('');
+  if ($('#capu')) $('#capu').onchange = e => { cap.unwrap = e.target.checked; preview(); };
   v.querySelectorAll('[data-ov]').forEach(s => s.onchange = () => { if (s.value) cap.overrides[s.dataset.ov] = s.value; else delete cap.overrides[s.dataset.ov]; preview(); });
   ok.disabled = !!res.missing.length || !res.changes.length; ok.textContent = res.changes.length ? `Thêm vào sơ đồ (${res.changes.length} ý)` : 'Không có gì mới';
 }
