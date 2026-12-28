@@ -121,6 +121,7 @@ label.ck{display:flex;gap:9px;align-items:flex-start}
 .pv .g{font-size:13px;color:var(--dim);margin:8px 0 4px;font-weight:600}.pv .i{display:flex;gap:8px;align-items:baseline;padding:2px 0}
 .tag{font-size:12px;font-weight:700;border-radius:6px;padding:0 6px;flex:none;color:var(--c);border:1px solid var(--c)}
 .warn{color:var(--accent);font-size:13px}
+.fix{font-size:13px;margin:4px 0 6px;overflow-wrap:anywhere}.fix del,.fix ins{display:block;white-space:pre-wrap;padding-left:8px;border-left:3px solid var(--line)}.fix del{color:var(--dim)}.fix ins{text-decoration:none;border-color:var(--ok)}
 #pop{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow);padding:6px;min-width:230px;max-width:calc(100vw - 16px);max-height:80vh;overflow:auto}
 #pop button{display:flex;justify-content:space-between;gap:18px;width:100%;text-align:left;border:0;background:none;padding:8px 11px}#pop button:hover{background:var(--raise)}#pop hr{border:0;border-top:1px solid var(--line);margin:5px}
 #pop kbd,.keys kbd{color:var(--dim);font:13px inherit}
