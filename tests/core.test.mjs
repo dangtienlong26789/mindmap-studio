@@ -155,3 +155,49 @@ test('tình huống và đường nối: nhập, dán lại, gộp, nối sang s
   const l = structuredClone(r.next), q = structuredClone(r.next); find(l, 'a1').node.links.shift(); find(q, 'a1').node.links[1].text = 'khác'; find(q, 'a2').node.links = [{ id: 'z', to: 'b', text: '' }]; const m = C.mergeMaps(r.next, l, q).map ?? C.mergeMaps(r.next, l, q);
   assert.deepEqual(find(m, 'a1').node.links.map(x => x.text), ['khác']); assert.equal(find(m, 'a2').node.links.length, 1);
 });
+
+/* ---------- Đính chính ---------- */
+const DC = () => ({ ...C.newMap('GỐC'), id: 'm', revision: 5, root: N('r', 'GỐC', '', [N('x', 'Xử trí', '', [
+  { ...N('h', 'Hạ áp từ 170/110', 'Từ 170/110\nTheo dõi 10 phút\nKID: T-00000001\nNguồn: [Đọc chi tiết](https://d.g/1#cũ)\nHỏi: Ngưỡng?\nĐáp: 170/110\nĐáp: nhắc lại\nHỏi: Thuốc nào?\nĐáp: Labetalol\nCa: HA 165/112 | Hỏi: Làm gì? | Đáp: Chờ\nCa: Ca tôi tự thêm | Hỏi: ? | Đáp: giữ'), attachments: [{ id: 'l1', name: 'Đọc chi tiết', kind: 'link', url: 'https://d.g/1#cũ' }, { id: 'p1', name: 'ảnh', kind: 'image' }] },
+  N('g', 'Magie', 'Tấn công 4-6 g\nKID: T-00000002\nHỏi: Liều?\nĐáp: 4 mg')])]) });
+const fixBlock = block('x', ['Xử trí'], '- Hạ áp từ 160/110\n  > Từ 160/110\n  > KID: T-00000001\n  > Nguồn: [Đọc chi tiết](https://d.g/1#mới)\n  > Hỏi: ngưỡng?\n  > Đáp: 160/110, trong 30-60 phút\n  > Ca: HA 165/112 | Hỏi: Làm gì? | Đáp: Hạ áp ngay\n- Magie\n  > Bổ sung (28/12/2026): ngừng khi thở dưới 12\n  > KID: T-00000002\n  > Hỏi: Liều?\n  > Đáp: 4 g');
+test('đính chính thay ghi chú, đáp án, tình huống, link và tên; giữ phần không nhắc tới', () => {
+  const r = C.applyCapture(DC(), C.parseCapture(fixBlock), { policy: 'replace' }), h = find(r.next, 'h').node, s = C.splitNotes(h.notes);
+  assert.equal(h.title, 'Hạ áp từ 160/110'); assert.equal(s.body, 'Từ 160/110');
+  assert.deepEqual(s.qa, [{ q: 'Ngưỡng?', a: '160/110, trong 30-60 phút' }, { q: 'Thuốc nào?', a: 'Labetalol' }]);
+  assert.equal(s.cases.length, 2); assert.equal(s.cases[0].steps[0].a, 'Hạ áp ngay'); assert.equal(s.cases[1].steps[0].a, 'giữ');
+  assert.ok(!h.notes.includes('170')); assert.deepEqual(s.sources.map(x => x.url), ['https://d.g/1#mới']);
+  assert.deepEqual(h.attachments.map(a => [a.id, a.url]), [['l1', 'https://d.g/1#mới'], ['p1', undefined]]);
+  assert.deepEqual(r.report[0].fix.map(x => x.f), ['Tên', 'Ghi chú', 'Đáp', 'Ca', 'Link']); assert.equal(r.report[0].fix[2].old, '170/110\nnhắc lại');
+  assert.equal(find(r.next, 'x').node.children.length, 2, 'không tạo nút mới');
+  assert.equal(C.applyCapture(r.next, C.parseCapture(fixBlock), { policy: 'replace' }).changes.length, 0, 'nhập lại không đổi gì');
+});
+test('đính chính: phần "Bổ sung (ngày)" nối thêm, không xóa ghi chú cũ; mg khác g', () => {
+  const r = C.applyCapture(DC(), C.parseCapture(fixBlock), { policy: 'replace' }), s = C.splitNotes(find(r.next, 'g').node.notes);
+  assert.equal(s.body, 'Tấn công 4-6 g\nBổ sung (28/12/2026): ngừng khi thở dưới 12'); assert.equal(s.qa[0].a, '4 g');
+  const put = (m, note) => C.applyCapture(m, C.parseCapture(block('x', ['Xử trí'], `- Magie\n  > ${note}\n  > KID: T-00000002`)), { policy: 'replace' }).next, body = m => C.splitNotes(find(m, 'g').node.notes).body;
+  const m = DC(); find(m, 'g').node.notes = 'Bổ sung (27/12/2026): 5 mg\nKID: T-00000002';
+  assert.equal(body(put(m, 'Bổ sung (28/12/2026): thêm')), 'Bổ sung (27/12/2026): 5 mg\nBổ sung (28/12/2026): thêm', 'đợt khác thì nối thêm');
+  assert.equal(body(put(m, 'Bổ sung (27/12/2026): 5 g')), 'Bổ sung (27/12/2026): 5 g', 'cùng đợt thì thay');
+});
+test('chế độ bổ sung và giữ không đổi đáp án, tên, link', () => {
+  for (const policy of ['append', 'keep']) { const r = C.applyCapture(DC(), C.parseCapture(fixBlock), { policy }), h = find(r.next, 'h').node;
+    assert.equal(h.title, 'Hạ áp từ 170/110'); assert.equal(C.splitNotes(h.notes).qa[0].a, '170/110\nnhắc lại'); assert.ok(r.report.every(x => !x.fix.length)); }
+});
+test('đính chính: câu bị viết lại thì thêm câu mới và báo câu cũ; đáp án trống không xóa đáp án cũ', () => {
+  let r = C.applyCapture(DC(), C.parseCapture(block('x', ['Xử trí'], '- Magie\n  > KID: T-00000002\n  > Hỏi: Liều tấn công?\n  > Đáp: 4 g')), { policy: 'replace' });
+  assert.equal(C.splitNotes(find(r.next, 'g').node.notes).qa.length, 2); assert.match(r.report[0].warn[0], /Câu cũ vẫn còn.*Liều\?/);
+  r = C.applyCapture(DC(), C.parseCapture(block('x', ['Xử trí'], '- Magie\n  > KID: T-00000002\n  > Hỏi: Liều?')), { policy: 'replace' });
+  assert.equal(r.changes.length, 0);
+});
+test('đính chính không đổi tên khi KID nằm ở nhánh khác', () => {
+  const m = DC(); m.root.children.push(N('y', 'Khác'));
+  const r = C.applyCapture(m, C.parseCapture(block('y', ['Khác'], '- Tên lạ\n  > KID: T-00000002')), { policy: 'replace' });
+  assert.equal(find(r.next, 'g').node.title, 'Magie'); assert.equal(r.report[0].warn.length, 1);
+});
+test('gộp hai bản khác đáp án: đáp án không rơi sang câu khác, gộp lại không nhân thêm', () => {
+  const l = DC(), q = DC(); find(q, 'h').node.notes = find(q, 'h').node.notes.replace('Đáp: 170/110\nĐáp: nhắc lại', 'Đáp: 160/110');
+  const one = C.mergeMaps(null, l, q).map, s = C.splitNotes(find(one, 'h').node.notes);
+  assert.deepEqual(s.qa, [{ q: 'Ngưỡng?', a: '170/110\nnhắc lại' }, { q: 'Thuốc nào?', a: 'Labetalol' }, { q: 'Ngưỡng? (bản khác)', a: '160/110' }]);
+  assert.equal(C.splitNotes(find(C.mergeMaps(null, one, q).map, 'h').node.notes).qa.length, 3); assert.equal(C.splitNotes(find(C.mergeMaps(null, q, one).map, 'h').node.notes).qa.length, 3);
+});

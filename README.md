@@ -25,6 +25,13 @@ Ngoài `KID:` và `Nguồn: [nhãn](url)`, ghi chú nhận thêm cặp `> Hỏi:
 - Tình huống trên một dòng: `> Ca: … | Hỏi: … | Đáp: … | Thêm: … | Hỏi: … | Đáp: …`
 - Đường nối: `> Nối: gây ra → <KID, mã nhánh hoặc tên nhánh>`, đích có thể ở sơ đồ khác. Lưu ở `links` của nhánh nguồn.
 
+Khi nhập có ba lựa chọn cho nhánh đã có ghi chú:
+- **Bổ sung**: chỉ thêm, không đổi gì đã có.
+- **Đính chính**: thay ghi chú; thay `Đáp` của câu trùng câu hỏi; thay `Ca` trùng dữ kiện mở đầu; chuyển `Nguồn` cùng nhãn, cùng tài liệu sang điểm đánh dấu mới; đổi tên nhánh cùng KID dưới cùng cha. Ghi chú mở đầu bằng `Bổ sung (ngày)` thì nối thêm. Câu hỏi bị viết lại thì thêm câu mới và báo câu cũ vẫn còn. Xem trước hiện đủ cũ và mới.
+- **Giữ**: chỉ thêm link và nhánh.
+
+Nhập tệp JSON trùng mã sơ đồ là gộp hai bản, không phải đính chính: câu hỏi có hai đáp án khác nhau được giữ thành hai câu, câu sau ghi "(bản khác)".
+
 ## Kiểm thử
 ```
 node --test tests/core.test.mjs

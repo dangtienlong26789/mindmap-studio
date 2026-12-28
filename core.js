@@ -140,6 +140,30 @@ export function splitNotes(notes) {
   return out;
 }
 export const joinNotes = (body, meta) => [body.trim(), ...meta].filter(Boolean).join('\n');
+const flat1 = t => String(t ?? '').split(/\s+/).filter(Boolean).join(' ');   // so nguyên chữ hoa, chữ thường: mg khác Mg
+const answers = a => a.split('\n').map(x => 'Đáp: ' + x);
+/** Đính chính: thay đáp án của câu trùng câu hỏi, thay tình huống trùng dữ kiện mở đầu, giữ nguyên vị trí và mọi dòng khác. */
+function fixQuiz(meta, inc, fix) {
+  const qa = new Map(inc.qa.filter(q => q.a).map(q => [key(q.q), q.a])), ca = new Map(inc.cases.map(c => [key(c.steps[0].fact), c.line])), out = [], old = splitNotes(meta.join('\n')).qa; let i = -1, skip = false;
+  for (const l of meta) {
+    let m, c;
+    if ((m = l.match(/^\s*Hỏi:\s*(.+)/))) { const was = old[++i].a, now = qa.get(key(m[1])); skip = now != null && flat1(now) !== flat1(was); out.push(l); if (skip) { out.push(...answers(now)); fix.push({ f: 'Đáp', of: m[1].trim(), old: was, now }); } }
+    else if (/^\s*Đáp:/.test(l) && skip) continue;
+    else if (/^\s*Ca:/.test(l) && (c = parseCase(l)) && ca.has(key(c.steps[0].fact)) && flat1(ca.get(key(c.steps[0].fact))) !== flat1(c.line)) { const now = ca.get(key(c.steps[0].fact)); out.push(now); fix.push({ f: 'Ca', of: '', old: c.line, now }); }
+    else out.push(l);
+  }
+  return out;
+}
+const OTHER = ' (bản khác)', plainQ = q => key(q).replace(key(OTHER), '').trim();
+/** Hai bản ghi chú khác nhau: cùng câu hỏi mà khác đáp án thì giữ thành hai câu riêng, không dồn hai đáp án vào một câu. */
+function mergeMeta(a, c) {
+  const have = new Set(a.meta), out = [...a.meta, ...c.meta.filter(x => !have.has(x) && !/^\s*(Hỏi|Đáp):/.test(x) && !(a.kid && /^\s*KID:/.test(x)))], qa = [...a.qa];
+  for (const q of c.qa) {
+    const mine = qa.filter(x => plainQ(x.q) === plainQ(q.q)); if (mine.length && (!q.a || mine.some(x => flat1(x.a) === flat1(q.a)))) continue;
+    const n = { q: mine.length && key(q.q) === plainQ(q.q) ? q.q + OTHER : q.q, a: q.a }; qa.push(n); out.push('Hỏi: ' + n.q, ...(n.a ? answers(n.a) : []));
+  }
+  return out;
+}
 
 /* ---------- Đọc Markdown ---------- */
 export function parseCapture(text) {
@@ -220,9 +244,10 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
   let shell = null;
   const put = (parent, items, depth, gi, into = null) => {
     for (const it of items) {
-      const inc = splitNotes(it.notes), warn = [];
+      const inc = splitNotes(it.notes), warn = [], fix = [], mend = policy === 'replace';
       let ex = into || parent.children.find(c => key(c.title) === key(it.title));
       const owner = inc.kid && kids.get(inc.kid);
+      if (mend && owner && !ex && !into && parent.children.includes(owner)) { fix.push({ f: 'Tên', of: '', old: owner.title, now: it.title }); owner.title = it.title; ex = owner; }
       if (owner && owner !== ex && !into) { if (inc.body || it.children.length || key(owner.title) !== key(it.title)) warn.push(`Mã ${inc.kid} đã có ở "${pathOf(owner)}", bổ sung tại đó`); ex = owner; }
       const added = !ex;
       if (!ex) { ex = newNode(it.title); parent.children.push(ex); }
@@ -234,14 +259,24 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
           const have = new Set(old.body.split('\n').map(key));
           const extra = inc.body.split('\n').filter(l => !have.has(key(l)));
           if (extra.length) { body = old.body + '\n' + extra.join('\n'); note = true; }
-        } else if (policy === 'replace') { body = inc.body; note = true; corrected = 1; }
+        } else if (mend) {
+          // Khối trộn: phần chỉ ghi "Bổ sung (ngày)" thì nối thêm, không xóa ghi chú cũ.
+          const lot = b => b.match(/^Bổ sung\s*(\([^)]*\)|:)/)?.[0]; if (lot(inc.body) && lot(inc.body) !== lot(old.body)) { const have = new Set(old.body.split('\n').map(key)), extra = inc.body.split('\n').filter(l => !have.has(key(l))); if (extra.length) { body = old.body + '\n' + extra.join('\n'); note = true; } }
+          else { body = inc.body; fix.push({ f: 'Ghi chú', of: '', old: old.body, now: body }); }
+        }
       }
-      const meta = [...old.meta], urls = new Set(old.sources.map(s => s.url));
+      let meta = mend ? fixQuiz(old.meta, inc, fix) : [...old.meta]; const urls = new Set(old.sources.map(s => s.url));
       if (inc.kid) {
         if (!old.kid) { meta.unshift('KID: ' + inc.kid); kids.set(inc.kid, ex); }
         else if (old.kid !== inc.kid) warn.push(`Nhánh này đã mang mã ${old.kid}, giữ mã cũ`);
       }
       let links = 0;
+      if (mend) for (const s of inc.sources) {
+        // Cùng tài liệu, cùng nhãn, khác điểm đánh dấu: chuyển link cũ sang chỗ mới.
+        const doc = u => u.split('#')[0], was = old.sources.filter(o => o.label === s.label && doc(o.url) === doc(s.url)); if (urls.has(s.url) || was.length !== 1) continue;
+        const u = was[0].url; meta = meta.map(l => /^\s*Nguồn:/.test(l) && l.includes(`](${u})`) ? l.replace(`](${u})`, () => `](${s.url})`) : l); urls.delete(u); urls.add(s.url);
+        const dup = ex.attachments?.some(a => a.url === s.url); if (ex.attachments) ex.attachments = ex.attachments.filter(a => !(dup && a.url === u)).map(a => a.url === u ? { ...a, url: s.url } : a); fix.push({ f: 'Link', of: '', old: u, now: s.url });
+      }
       for (const s of inc.sources) {
         if (!urls.has(s.url)) { urls.add(s.url); meta.push(`Nguồn: [${s.label}](${s.url})`); }
         ex.attachments ||= [];
@@ -250,12 +285,18 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
       if (ex.attachments && !ex.attachments.length) delete ex.attachments;
       const asked = new Set(old.qa.map(q => key(q.q)));
       for (const q of inc.qa) if (!asked.has(key(q.q))) { meta.push('Hỏi: ' + q.q); if (q.a) q.a.split('\n').forEach(a => meta.push('Đáp: ' + a)); note = true; }
-      const cased = new Set(old.cases.map(x => key(x.steps[0].fact)));
+      const cased = new Set(old.cases.map(x => key(x.steps[0].fact))), cased0 = new Set(cased);
       for (const x of inc.cases) if (!cased.has(key(x.steps[0].fact))) { cased.add(key(x.steps[0].fact)); meta.push(x.line); note = true; }
+      if (mend && !added) {
+        const nq = new Set(inc.qa.map(q => key(q.q))), nc = new Set(inc.cases.map(x => key(x.steps[0].fact)));
+        if (inc.qa.some(q => !asked.has(key(q.q)))) old.qa.filter(q => !nq.has(key(q.q))).forEach(q => warn.push(`Câu cũ vẫn còn, nếu đã được thay thì mở câu hỏi của nút và xóa: "${q.q}"`));
+        if (inc.cases.some(x => !cased0.has(key(x.steps[0].fact)))) old.cases.filter(x => !nc.has(key(x.steps[0].fact))).forEach(x => warn.push(`Tình huống cũ vẫn còn, nếu đã được thay thì xóa: "${x.steps[0].fact}"`));
+      }
+      if (fix.length) { note = true; corrected = 1; }
       if (/^\s*Ca:/m.test(it.notes) && !inc.cases.length) warn.push('Tình huống viết sai mẫu, chưa đọc được');
       ex.notes = joinNotes(body, meta);
       const kind = added ? 'new' : note || links ? 'update' : 'same';
-      report.push({ id: ex.id, title: ex.title, depth, kind, note, corrected, links, warn, group: gi });
+      report.push({ id: ex.id, title: ex.title, depth, kind, note, corrected, fix, links, warn, group: gi });
       if (kind !== 'same') changes.push({ nodeId: ex.id, title: ex.title, added, note, corrected, links });
       for (const j of inc.joins) joins.push({ node: ex, j, row: report.at(-1) });
       put(ex, it.children, depth + 1, gi);
@@ -368,8 +409,8 @@ export function mergeMaps(base, local, remote) {
     if (ct) notes.push({ id, title, why: `Tên khác nhau, bản kia là "${r.n.title}"` });
     const [nt, cn] = pick('notes', l.n.notes, r.n.notes, b?.n.notes); n.notes = nt;
     if (cn) {
-      const a = splitNotes(l.n.notes), c = splitNotes(r.n.notes), have = new Set(a.body.split('\n').map(key)), hm = new Set(a.meta);
-      n.notes = joinNotes([a.body, ...c.body.split('\n').filter(x => !have.has(key(x)))].filter(Boolean).join('\n'), [...a.meta, ...c.meta.filter(x => !hm.has(x) && !(a.kid && /^\s*KID:/.test(x)))]);
+      const a = splitNotes(l.n.notes), c = splitNotes(r.n.notes), have = new Set(a.body.split('\n').map(key));
+      n.notes = joinNotes([a.body, ...c.body.split('\n').filter(x => !have.has(key(x)))].filter(Boolean).join('\n'), mergeMeta(a, c));
       notes.push({ id, title, why: 'Ghi chú sửa ở cả hai nơi: đã ghép cả hai' });
     }
     n.color = pick('color', l.n.color, r.n.color, b?.n.color)[0];
