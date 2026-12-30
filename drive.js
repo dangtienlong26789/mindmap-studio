@@ -94,7 +94,7 @@ export async function syncAll(host, rootId) {
   const files = await list('');
   const byId = new Map(files.map(f => [f.id, f]));
   const under = f => { for (let p = f.parents?.[0], i = 0; p && i < 30; i++) { if (p === rootId) return true; p = byId.get(p)?.parents?.[0]; } return false; };
-  const res = { down: 0, up: 0, merged: [], removed: [], skipped: [] };
+  const res = { down: 0, up: 0, merged: [], removed: [], skipped: [], cayFail: [] };
 
   /* Thư mục */
   const rf = files.filter(f => f.mimeType === FOLDER && f.id !== rootId && !f.appProperties?.mmFiles && under(f));
@@ -134,7 +134,7 @@ export async function syncAll(host, rootId) {
     for (const [id, v] of heavy) if (!host.blobs.has(id)) await host.saveBlob(id, v);
     rec ||= host.maps.get(d.id);
     if (rec && rec.driveId && rec.driveId !== f.id && byId.has(rec.driveId)) { res.skipped.push(f.name); return null; }   // bản trùng trên Drive
-    const link = { driveId: f.id, md5: f.md5Checksum, driveName: f.name, driveParent: f.parents[0], cayId: cays.get(d.id)?.id };
+    const link = { driveId: f.id, md5: f.md5Checksum, driveName: f.name, driveParent: f.parents[0], cayId: cays.get(d.id)?.id || rec?.cayId };
     if (!rec) {
       rec = { id: d.id, data: d, folderId: localOf.get(f.parents[0])?.id ?? null, dirty: false, ...link };
       host.maps.set(d.id, rec); res.down++;
@@ -175,7 +175,11 @@ export async function syncAll(host, rootId) {
       if (m?.trashed && !rec.dirty) { await host.snapshot(rec.id, rec.data, 'Đã xóa trên Drive'); await host.dropMap(rec); res.removed.push(rec.data.root.title); continue; }
       if (!m || m.trashed) { rec.driveId = rec.md5 = rec.cayId = undefined; rec.dirty = true; }
     }
-    if (!rec.dirty && !rec.moved && rec.driveId) { if (!rec.cayId) await writeCay(rec); continue; }
+    if (!rec.dirty && !rec.moved && rec.driveId) {
+      // Tệp cây ghi kèm "src" là md5 của tệp chính lúc ghi. Lệch hoặc thiếu nghĩa là lần trước chưa ghi được: ghi lại.
+      const c = cays.get(rec.id); if (c) rec.cayId = c.id; else if (rec.cayId && !byId.has(rec.cayId)) { const m = await meta(rec.cayId).catch(e => { if (e.status === 404) return null; throw e; }); if (!m || m.trashed) rec.cayId = undefined; }
+      if (!rec.cayId || (c && c.appProperties.src !== rec.md5) || rec.cayBad) await writeCay(rec); continue;
+    }
     const parent = await driveFolder(rec.folderId);
     if (rec.driveId) {                                            // kiểm tra lần cuối ngay trước khi ghi
       const m = await meta(rec.driveId);
@@ -193,7 +197,7 @@ export async function syncAll(host, rootId) {
     f ||= await meta(rec.driveId);
     Object.assign(rec, { driveId: f.id, md5: f.md5Checksum, driveParent: f.parents?.[0] || parent, base: sent, moved: false });
     if (rec.stamp === stamp) rec.dirty = false;                   // có sửa trong lúc tải lên thì để vòng sau
-    await writeCay(rec, sent); await host.saveMap(rec); res.up++;
+    await host.saveMap(rec); res.up++; await writeCay(rec, sent);
   }
   /* Ghi âm: mỗi tệp một file riêng trên Drive, sơ đồ chỉ giữ đường dẫn. */
   async function sendFiles(rec) {
@@ -211,10 +215,15 @@ export async function syncAll(host, rootId) {
       C.walk(rec.data.root, n => (n.attachments || []).forEach(a => { if (a.pending && C.fileKey(a) === k) { delete a.pending; Object.assign(a, up); } }));
     }
   }
+  /** Cây gọn cho Claude đọc. Ghi hỏng thì không chặn đồng bộ, nhưng phải nhớ lại (cayBad) để báo và ghi lại vòng sau. */
   async function writeCay(rec, data = rec.data) {
-    const f = await write(rec.cayId, { name: data.root.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 120) + '.cay.json', ...(!rec.cayId && { parents: [rec.driveParent], appProperties: { mapId: rec.id } }) }, JSON.stringify(C.lightMap(data)), 'text/plain')
-      .catch(e => { if (e.auth) throw e; if (e.status === 404) rec.cayId = undefined; return null; });
-    if (f) { rec.cayId = f.id; await host.saveMap(rec); }
+    const name = data.root.title.replace(/[\\/:*?"<>|\n]+/g, ' ').trim().slice(0, 120) + '.cay.json', text = JSON.stringify(C.lightMap(data)), appProperties = { mapId: rec.id, src: rec.md5 || '' };
+    const put = () => write(rec.cayId, { name, appProperties, ...(!rec.cayId && { parents: [rec.driveParent] }) }, text, 'text/plain');
+    try {
+      const f = await put().catch(e => { if (e.status !== 404 || !rec.cayId) throw e; rec.cayId = undefined; return put(); });
+      rec.cayId = f.id; delete rec.cayBad;
+    } catch (e) { rec.cayBad = true; res.cayFail.push(data.root.title); if (e.auth) { await host.saveMap(rec); throw e; } }
+    await host.saveMap(rec);
   }
 
   /* Tiến độ ôn tập: gộp theo từng thẻ nên không có xung đột */

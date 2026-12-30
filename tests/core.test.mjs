@@ -201,3 +201,58 @@ test('gộp hai bản khác đáp án: đáp án không rơi sang câu khác, g�
   assert.deepEqual(s.qa, [{ q: 'Ngưỡng?', a: '170/110\nnhắc lại' }, { q: 'Thuốc nào?', a: 'Labetalol' }, { q: 'Ngưỡng? (bản khác)', a: '160/110' }]);
   assert.equal(C.splitNotes(find(C.mergeMaps(null, one, q).map, 'h').node.notes).qa.length, 3); assert.equal(C.splitNotes(find(C.mergeMaps(null, q, one).map, 'h').node.notes).qa.length, 3);
 });
+
+/* ---------- Khác bản cũ thì phải hỏi ---------- */
+const LX = () => { const m = C.newMap('Thuốc'); m.id = 'm1'; m.root = N('r', 'Thuốc', '', [N('x', 'Thuốc X', 'Liều tối đa 10 mg\nUống sau ăn\nKID: T-0000000X\nHỏi: Liều tối đa?\nĐáp: 10 mg\nCa: Nữ 30 tuổi | Hỏi: Liều? | Đáp: 10 mg')]); return m; };
+const fixX = '- Thuốc X\n  > Liều tối đa 5 mg\n  > Uống sau ăn\n  > KID: T-0000000X\n  > Hỏi: Liều tối đa?\n  > Đáp: 5 mg\n  > Ca: Nữ 30 tuổi | Hỏi: Liều? | Đáp: 5 mg', cap = (m, t, o) => C.applyCapture(m, C.parseCapture(t), { targetId: 'r', ...o }), notesX = m => find(m, 'x').node.notes;
+test('bổ sung mà khác bản cũ: báo từng chỗ, chưa chọn thì không đổi đáp án, chọn rồi mới thay', () => {
+  let r = cap(LX(), fixX); assert.deepEqual(r.open.map(c => [c.f, c.old, c.now]), [['Ghi chú', 'Liều tối đa 10 mg\nUống sau ăn', 'Liều tối đa 5 mg\nUống sau ăn'], ['Đáp', '10 mg', '5 mg'], ['Ca', 'Ca: Nữ 30 tuổi | Hỏi: Liều? | Đáp: 10 mg', 'Ca: Nữ 30 tuổi | Hỏi: Liều? | Đáp: 5 mg']]);
+  const all = v => Object.fromEntries(r.open.map(c => [c.id, v]));
+  const neu = cap(LX(), fixX, { decide: all('new') }), old = cap(LX(), fixX, { decide: all('old') });
+  assert.equal(neu.open.length, 0); assert.doesNotMatch(notesX(neu.next), /10 mg/); assert.equal(notesX(neu.next), notesX(cap(LX(), fixX, { policy: 'replace' }).next)); assert.equal(neu.changes[0].corrected, 1);
+  assert.equal(old.open.length, 0); assert.equal(old.changes.length, 0); assert.equal(notesX(old.next), notesX(LX()));
+  const both = cap(LX(), fixX, { decide: { ...all('old'), [r.open[0].id]: 'both' } }); assert.match(notesX(both.next), /^Liều tối đa 10 mg\nUống sau ăn\nLiều tối đa 5 mg\n/);
+  assert.equal(cap(LX(), fixX, { policy: 'keep' }).open.length, 0); assert.equal(cap(LX(), fixX, { policy: 'keep' }).report[0].clash.length, 3); assert.equal(cap(LX(), fixX, { policy: 'replace' }).report[0].clash.length, 0);
+});
+test('tệp chỉ bổ sung thì không hỏi gì', () => {
+  for (const t of ['- Thuốc X\n  > Bổ sung (30/12): thận trọng khi suy thận\n  > Hỏi: Suy thận thì sao?\n  > Đáp: Giảm liều', '- Thuốc X\n  > Liều tối đa 10 mg\n  > Uống sau ăn\n  > Theo dõi huyết áp', '- Thuốc X\n  > Hỏi: Liều tối đa?\n  > Đáp:  10  mg', '- Thuốc X\n  > Hỏi: Liều tối đa?', '- Thuốc Y\n  > Liều 5 mg', '- Thuốc X\n  > Bổ sung: a\n  > dòng nối của a'])
+    { const r = cap(LX(), t); assert.equal(r.open.length, 0, t); assert.match(notesX(r.next), /Liều tối đa 10 mg/); }
+  const m = cap(LX(), '- Thuốc X\n  > Bổ sung (30/12): giảm nửa liều').next; assert.equal(cap(m, '- Thuốc X\n  > Bổ sung (30/12): giảm nửa liều').changes.length, 0);
+  assert.equal(cap(m, '- Thuốc X\n  > Bổ sung (30/12): giảm một phần ba liều').open.length, 1, 'cùng đợt bổ sung mà khác chữ thì hỏi'); assert.equal(cap(m, '- Thuốc X\n  > Bổ sung (31/12): ý khác').open.length, 0);
+});
+test('đợt bổ sung nhiều dòng: dòng nối theo sau bị đổi số thì phải hỏi, và chỉ thay đúng đợt đó', () => {
+  const m = LX(); find(m, 'x').node.notes = 'Ý chính\nBổ sung (30/12/2026): Theo nguồn\nBộ Y tế: dưới 100 mL\nACOG: dưới 30 mL\nBổ sung (31/12/2026): Đợt sau\nKID: T-0000000X';
+  const full = '- Thuốc X\n  > Ý chính\n  > Bổ sung (30/12/2026): Theo nguồn\n  > Bộ Y tế: dưới 120 mL\n  > ACOG: dưới 30 mL\n  > Bổ sung (31/12/2026): Đợt sau', lot = '- Thuốc X\n  > Bổ sung (30/12/2026): Theo nguồn\n  > Bộ Y tế: dưới 120 mL\n  > ACOG: dưới 30 mL', want = notesX(m).replace('100 mL', '120 mL');
+  for (const [t, policy] of [[full, 'append'], [lot, 'append'], [lot, 'replace']]) { const r = cap(m, t, { policy }); assert.equal(r.open.length, 1, policy + t); assert.equal(r.open[0].f, 'Ghi chú'); assert.equal(notesX(cap(m, t, { policy, decide: { [r.open[0].id]: 'new' } }).next), want); assert.equal(notesX(cap(m, t, { policy, decide: { [r.open[0].id]: 'old' } }).next), notesX(m)); }
+  assert.equal(notesX(cap(m, full, { policy: 'replace' }).next), want); assert.equal(cap(m, '- Thuốc X\n  > Bổ sung (01/01/2027): ý mới\n  > dòng nối').open.length, 0);
+});
+test('một tệp nói hai lần khác nhau về cùng một ý mới: vẫn chọn được', () => {
+  const t = '- Ý mới\n  > KID: T-000000NN\n  > Hỏi: Bao nhiêu?\n  > Đáp: 1\n- Ý mới\n  > Hỏi: Bao nhiêu?\n  > Đáp: 2', r = cap(LX(), t); assert.equal(r.open.length, 1); assert.equal(cap(LX(), t, { decide: { [r.open[0].id]: 'new' } }).open.length, 0);
+});
+
+/* ---------- Hai máy cùng sửa một ý ---------- */
+const ed = (m, f) => { const c = structuredClone(m); f(find(c, 'x').node); return c; }, sw = (a, b) => n => { n.notes = n.notes.replaceAll(a, b); };
+test('gộp: máy này sửa liều, máy kia thêm chữ ở chỗ khác thì không còn liều cũ', () => {
+  const b = LX(), A = ed(b, sw('10 mg', '5 mg')), B = ed(b, n => { n.notes = n.notes.replace('Uống sau ăn', 'Uống sau ăn\nTheo dõi huyết áp'); });
+  for (const [l, r] of [[A, B], [B, A]]) { const m = C.mergeMaps(b, l, r).map; assert.equal(notesX(m), 'Liều tối đa 5 mg\nUống sau ăn\nTheo dõi huyết áp\nKID: T-0000000X\nHỏi: Liều tối đa?\nĐáp: 5 mg\nCa: Nữ 30 tuổi | Hỏi: Liều? | Đáp: 5 mg'); assert.equal(C.clashesOf(find(m, 'x').node).length, 0); }
+});
+test('gộp: hai máy sửa cùng một liều khác nhau thì giữ hai bản và chờ chọn; chọn xong thì hết', () => {
+  const b = LX(), A = ed(b, sw('10 mg', '5 mg')), B = ed(b, sw('10 mg', '7 mg')), m = C.normalizeMap(JSON.parse(JSON.stringify(C.mergeMaps(b, A, B).map))), n = find(m, 'x').node;
+  assert.deepEqual(C.clashesOf(n).map(c => [c.f, c.a.match(/\d+ mg/)[0], c.b.match(/\d+ mg/)[0]]), [['Ghi chú', '5 mg', '7 mg'], ['Đáp', '5 mg', '7 mg'], ['Ca', '5 mg', '7 mg']]); assert.doesNotMatch(n.notes, /10 mg/);
+  for (const [v, keep, drop] of [['a', '5 mg', '7 mg'], ['b', '7 mg', '5 mg']]) { const k = structuredClone(n); for (let c; (c = C.clashesOf(k)[0]);) C.settle(k, c, v); assert.ok(!k.notes.includes(drop)); assert.equal(k.notes, notesX(ed(b, sw('10 mg', keep)))); assert.equal(k.clash, undefined); }
+  const k = structuredClone(n); C.settle(k, C.clashesOf(k)[0], 'both'); assert.match(k.notes, /5 mg\n(Uống sau ăn\n)?Liều tối đa 7 mg/); assert.equal(C.clashesOf(k).length, 2);
+  // máy kia nhận bản đã chọn thì không mở lại câu hỏi
+  const done = structuredClone(m); { const x = find(done, 'x').node; for (let c; (c = C.clashesOf(x)[0]);) C.settle(x, c, 'a'); } assert.equal(C.clashesOf(find(C.mergeMaps(m, m, done).map, 'x').node).length, 0); assert.equal(C.clashesOf(find(C.mergeMaps(m, done, m).map, 'x').node).length, 0);
+});
+test('chọn đúng một trong ba bản đáp án không làm mất bản còn lại', () => {
+  const n = N('q', 'Q', 'Hỏi: Liều?\nĐáp: 1\nHỏi: Liều? (bản khác)\nĐáp: 2\nHỏi: Liều? (bản khác)\nĐáp: 3\nHỏi: Khác?\nĐáp: 9'); assert.equal(C.clashesOf(n).length, 2);
+  C.settle(n, C.clashesOf(n)[0], 'a'); assert.deepEqual(C.splitNotes(n.notes).qa.map(q => q.a), ['1', '3', '9']); C.settle(n, C.clashesOf(n)[0], 'b'); assert.equal(n.notes, 'Hỏi: Liều?\nĐáp: 3\nHỏi: Khác?\nĐáp: 9');
+});
+test('gộp ngẫu nhiên: không mất dòng nào ngoài dòng mà một bên đã chủ ý bỏ hoặc sửa', () => {
+  let s = 7; const rnd = k => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % k; }, L = t => t.split('\n').filter(Boolean);
+  for (let t = 0; t < 3000; t++) {
+    const o = [...Array(rnd(5))].map((_, i) => 'd' + i), mut = p => { const r = o.flatMap(l => { const k = rnd(6); return k === 0 ? [] : k === 1 ? [p + rnd(3)] : [l]; }); if (!rnd(3)) r.splice(rnd(r.length + 1), 0, p + 'moi' + rnd(2)); return r; }, a = mut('a'), b = mut(rnd(2) ? 'a' : 'b');
+    const m = C.mergeBody(a.join('\n'), b.join('\n'), o.join('\n')), out = L(m.body); for (const x of [...a, ...b]) if (!out.includes(x)) assert.ok(o.includes(x) && !(a.includes(x) && b.includes(x)), JSON.stringify({ o, a, b, out, x }));
+    for (const x of o) if (out.includes(x)) assert.ok(a.includes(x) && b.includes(x) || m.clash.length, JSON.stringify({ o, a, b, out, x }));
+  }
+});
