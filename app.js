@@ -94,7 +94,7 @@ function step(from, to) {
   if (locked()) return;
   if (!from.length) return; const r = rec(), [t, sel] = from.pop();
   to.push([JSON.stringify(r.data.root), [...S.sel]]); r.data.root = JSON.parse(t); S.sel = sel.filter(id => node(id)); if (!S.sel.length) S.sel = [r.data.root.id];
-  if (S.focus && !node(S.focus)) S.focus = null; touchRec(r); draw();
+  if (S.focus && !node(S.focus)) S.focus = null; touchRec(r); draw(); noteSave?.();
 }
 
 /* ---------- Vẽ sơ đồ ---------- */
@@ -129,6 +129,7 @@ function nodeHTML(v) {
   const T = C.tasksOf(n), t = `<div class="t">${esc(n.title)}</div>`, head = n.task || n.icons?.length ? `<div class="tl ${n.task === 'done' ? 'ok' : ''}">${n.task ? `<button class="tk" data-act="tick" role="checkbox" aria-checked="${n.task === 'done'}" aria-label="Việc: ${esc(n.title)}"></button>` : ''}${n.icons?.length ? `<span class="ik">${n.icons.map(stk).join('')}</span>` : ''}${t}</div>` : t;
   return `${head}${im.map(a => S.blobs.has(a.id) ? `<img src="${esc(S.blobs.get(a.id))}" alt="${esc(a.name)}" draggable="false">` : '').join('')}`
     + (s.body && S.prefs.notes ? `<div class="nt">${esc(s.body.length > 170 ? s.body.slice(0, 165) + '…' : s.body)}</div>` : '')
+    + (C.clashesOf(n).length ? `<div class="bd"><button class="cq" data-act="clash" title="Nhánh này có hai bản khác nhau, cần chọn bản đúng">! Cần chọn bản đúng</button></div>` : '')
     + (links || other || audio || video || T.all || rel || s.qa.length || s.cases.length || at.some(hasMask) ? `<div class="bd">${T.all ? `<span class="tp ${T.done === T.all ? 'ok' : ''}" title="Việc đã xong trong nhánh">☑ ${T.done}/${T.all}</span>` : ''}${rel ? `<button class="rb" data-act="rels" title="Các nhánh liên quan">⇄ ${rel}</button>` : ''}${s.qa.length || s.cases.length ? `<button data-act="askq" title="Câu hỏi ôn của ý này">? ${s.cases.length ? 'Tình huống' : 'Câu hỏi'}</button>` : ''}${video ? `<button class="vb" data-act="openvideo" title="Xem video">▶ ${video > 1 ? video + ' video' : 'Video'}</button>` : ''}${at.some(hasMask) ? `<button data-act="openmask" title="Tự gọi tên các nhãn bị che">▧ ${at.reduce((s, a) => s + C.masksOf(a).length, 0)} nhãn</button>` : ''}${links ? `<button data-act="openlink" title="Mở tài liệu gốc">↗ ${links > 1 ? links + ' tài liệu' : 'Tài liệu'}</button>` : ''}${audio ? `<button data-act="play" title="Nghe ghi âm">♪ ${audio > 1 ? audio + ' ghi âm' : 'Ghi âm'}</button>` : ''}${other ? `<span>▤ ${other}</span>` : ''}</div>` : '')
     + (s.body ? `<button class="ni" data-act="notenode" title="Xem và sửa ghi chú" aria-label="Xem và sửa ghi chú">${svg('note')}</button>` : '')
     + (S.prefs.levels && r?.lv ? `<i class="lv" style="background:var(--l${r.lv})" title="L${r.lv} · ${LV[r.lv]}"></i>` : '')
@@ -442,13 +443,13 @@ function pasteText(t) {
 let cap = null;
 function capture(text = '') {
   if (locked()) return;
-  cap = { text, policy: 'append', unwrap: true, overrides: {}, target: rec() ? primary() : null, map: S.cur };
+  cap = { text, policy: 'append', unwrap: true, overrides: {}, decide: {}, target: rec() ? primary() : null, map: S.cur };
   dialog('Nhận bài học từ Claude', `<div class="two"><div style="display:grid;gap:10px;align-content:start"><p class="dim sm">Dán nguyên khối Markdown khi chốt phiên học. Nội dung tự vào đúng nhánh theo dữ liệu định vị.</p>
     <div class="row"><button data-act="cappaste">Dán từ bộ nhớ tạm</button><button data-act="capfile">Mở tệp .md</button></div><textarea id="capt" rows="13" aria-label="Nội dung Markdown" placeholder="- Ý chính&#10;  > Giải thích&#10;  > KID: TSG-A1B2C3D4&#10;  > Nguồn: [Buổi 03 · Đọc chi tiết](https://…)">${esc(text)}</textarea>
     <label>Khi nhánh đã có ghi chú<select id="capp"><option value="append">Bổ sung vào ghi chú cũ</option><option value="replace">Đính chính: thay ghi chú, đáp án, ca cũ</option><option value="keep">Giữ ghi chú cũ, chỉ thêm link và nhánh</option></select></label></div>
     <div style="display:grid;gap:10px;align-content:start"><b>Xem trước</b><div class="pv" id="capv"></div><div class="df"><button data-act="close">Hủy</button><button class="p" id="capok" data-act="capok" disabled>Thêm vào sơ đồ</button></div></div></div>`, true);
-  let t; $('#capt').oninput = e => { cap.text = e.target.value; cap.overrides = {}; clearTimeout(t); t = setTimeout(preview, 200); }; $('#capp').onchange = e => { cap.policy = e.target.value; preview(); }; if (!text) $('#capt').focus(); preview();
-  const own = cap; $('#dlg').classList.add('cp'); $('#dlg').addEventListener('close', () => { if (!own.done && own.res?.changes.length) toast('Bài học CHƯA được thêm vào sơ đồ', 'Mở lại', () => capture(own.text), 15000); }, { once: true });
+  let t; $('#capt').oninput = e => { cap.text = e.target.value; cap.overrides = {}; cap.decide = {}; clearTimeout(t); t = setTimeout(preview, 200); }; $('#capp').onchange = e => { cap.policy = e.target.value; preview(); }; if (!text) $('#capt').focus(); preview();
+  const own = cap; $('#dlg').classList.add('cp'); $('#dlg').addEventListener('close', () => { if (!own.done && (own.res?.changes.length || own.res?.open.length)) toast('Bài học CHƯA được thêm vào sơ đồ', 'Mở lại', () => capture(own.text), 15000); }, { once: true });
 }
 function preview() {
   const v = $('#capv'), ok = $('#capok'); if (!v) return; ok.disabled = true; ok.textContent = 'Thêm vào sơ đồ'; cap.res = null;
@@ -461,22 +462,28 @@ function preview() {
     const topic = p.groups[0].header?.topic || (p.groups[0].nodes.length === 1 && !p.groups[0].header ? p.groups[0].nodes[0].title : 'Chuyên đề mới');
     v.innerHTML = head + (want ? `<p class="warn">Bài học này thuộc sơ đồ "${esc(topic)}", chưa có trên máy. Hãy đồng bộ Drive hoặc nhập file sao lưu trước.</p>` : `<p>Sẽ tạo sơ đồ mới <b>${esc(topic)}</b>.</p>`); cap.topic = topic; ok.disabled = !!want; ok.textContent = 'Tạo sơ đồ mới'; return;
   }
-  const res = cap.res = C.applyCapture(r.data, p, { others: live().filter(x => x !== r).map(x => x.data), targetId: cap.map === S.cur ? cap.target : r.data.root.id, policy: cap.policy, overrides: cap.overrides, unwrap: cap.unwrap });
+  const res = cap.res = C.applyCapture(r.data, p, { others: live().filter(x => x !== r).map(x => x.data), targetId: cap.map === S.cur ? cap.target : r.data.root.id, policy: cap.policy, overrides: cap.overrides, unwrap: cap.unwrap, decide: cap.decide });
   const all = [...C.index(r.data.root).values()], hash = C.hashText(cap.text); cap.hash = hash;
   if (r.data.captureLog.some(c => c.sourceHash === hash)) head += '<p class="warn">Khối này đã được nhập trước đó. Nhập lại sẽ không tạo nhánh trùng.</p>';
+  // Chỗ khác bản đang có: hiện cũ và mới, người học chọn từng chỗ. Chưa chọn hết thì chưa thêm được.
+  const diff = res.report.flatMap(i => i.clash), keep = cap.policy === 'keep';
+  if (diff.length) head += `<div class="cz${res.open.length ? ' on' : ''}" role="status"><b>${keep ? `Đang giữ ${diff.length} chỗ khác bản mới` : res.open.length ? `${diff.length} chỗ khác bản đang có, còn ${res.open.length} chỗ cần chọn` : `Đã chọn xong ${diff.length} chỗ khác bản đang có`}</b>${keep ? '' : '<div class="row"><button data-all="new">Thay hết bằng bản mới</button><button data-all="old">Giữ hết bản cũ</button></div>'}</div>`;
+  const askHTML = c => `<div class="fix ask${c.pick ? '' : ' on'}"><b>${c.f}</b>${c.of ? ` <span class="dim">${esc(c.of)}</span>` : ''}<del class="${c.pick === 'old' ? 'keep' : ''}">${esc(c.old)}</del><ins class="${c.pick === 'old' ? 'off' : ''}">${esc(c.now)}</ins>${keep ? '' : `<div class="row">${[['new', 'Dùng bản mới'], ['old', 'Giữ bản cũ'], ...(c.f === 'Ghi chú' ? [['both', 'Giữ cả hai']] : [])].map(([v, t]) => `<button data-dc="${esc(c.id)}" data-v="${v}" aria-pressed="${c.pick === v}">${t}</button>`).join('')}</div>`}</div>`;
   const T = { new: ['Mới', '--ok'], update: ['Bổ sung', '--l3'], same: ['Đã có', '--dim'] };
   v.innerHTML = head + `<p class="sm dim">Sơ đồ: <b>${esc(r.data.root.title)}</b></p>` + (res.shell ? `<label class="ck"><input type="checkbox" id="capu" ${res.shell.on ? 'checked' : ''}><span>Đặt ${res.shell.count} nhánh trong tệp ngay dưới chủ đề gốc, không thêm tầng "${esc(res.shell.title)}"</span></label>` : '') + res.groups.map(x => {
     const e = x.id && all.find(a => a.node.id === x.id), bad = !e || cap.overrides[x.i];
     return `<div class="g">${e ? '→ ' + esc([...e.path].join(' › ') || 'Chủ đề gốc') : `<span class="warn">Không thấy nhánh "${esc((x.header?.targetPath || []).join(' › '))}". Chọn lại đích:</span>`}${x.how === 'moved' ? ' <span class="warn">(nhánh đã đổi tên hoặc chuyển chỗ, vẫn nhận đúng)</span>' : ''}</div>`
       + (bad || !x.header ? `<select data-ov="${x.i}" aria-label="Nhánh đích"><option value="">Chọn nhánh đích…</option>${all.map(a => `<option value="${a.node.id}" ${a.node.id === x.id ? 'selected' : ''}>${'\u2003'.repeat(a.path.length)}${esc(a.node.title)}</option>`).join('')}</select>` : '')
-      + res.report.filter(i => i.group === x.i).map(i => `<div class="i" style="padding-left:${i.depth * 16}px"><span class="tag" style="--c:var(${i.fix?.length ? '--accent' : T[i.kind][1]})">${i.fix?.length ? 'Đính chính' : T[i.kind][0]}</span><span>${esc(i.title)}${i.links ? ' ↗' : ''}${(i.fix || []).map(x => `<div class="fix"><b>${x.f}</b>${x.of ? ` <span class="dim">${esc(x.of)}</span>` : ''}<del>${esc(x.old || '(trống)')}</del><ins>${esc(x.now)}</ins></div>`).join('')}${i.warn.map(w => `<div class="warn">${esc(w)}</div>`).join('')}</span></div>`).join('');
+      + res.report.filter(i => i.group === x.i).map(i => `<div class="i" style="padding-left:${i.depth * 16}px"><span class="tag" style="--c:var(${i.fix?.length || (i.clash.length && !keep) ? '--accent' : T[i.kind][1]})">${i.fix?.length ? 'Đính chính' : i.clash.length && !keep ? 'Khác bản cũ' : T[i.kind][0]}</span><span>${esc(i.title)}${i.links ? ' ↗' : ''}${i.clash.map(askHTML).join('')}${(i.fix || []).filter(x => !x.asked).map(x => `<div class="fix"><b>${x.f}</b>${x.of ? ` <span class="dim">${esc(x.of)}</span>` : ''}<del>${esc(x.old || '(trống)')}</del><ins>${esc(x.now)}</ins></div>`).join('')}${i.warn.map(w => `<div class="warn">${esc(w)}</div>`).join('')}</span></div>`).join('');
   }).join('');
   if ($('#capu')) $('#capu').onchange = e => { cap.unwrap = e.target.checked; preview(); };
   v.querySelectorAll('[data-ov]').forEach(s => s.onchange = () => { if (s.value) cap.overrides[s.dataset.ov] = s.value; else delete cap.overrides[s.dataset.ov]; preview(); });
-  ok.disabled = !!res.missing.length || !res.changes.length; ok.textContent = res.changes.length ? `Thêm vào sơ đồ (${res.changes.length} ý)` : 'Không có gì mới';
+  const again = (sel, f) => v.querySelectorAll(sel).forEach(b => b.onclick = () => { f(b); const y = v.scrollTop; preview(); v.scrollTop = y; [...v.querySelectorAll(sel)].find(x => x.dataset.dc === b.dataset.dc && x.dataset.v === b.dataset.v && x.dataset.all === b.dataset.all)?.focus({ preventScroll: true }); });
+  again('[data-dc]', b => { cap.decide[b.dataset.dc] = b.dataset.v; }); again('[data-all]', b => diff.forEach(c => { cap.decide[c.id] = b.dataset.all; }));
+  ok.disabled = !!res.missing.length || !!res.open.length || !res.changes.length; ok.textContent = res.open.length ? `Còn ${res.open.length} chỗ cần chọn` : res.changes.length ? `Thêm vào sơ đồ (${res.changes.length} ý)` : 'Không có gì mới';
 }
 async function capOk() {
-  cap.done = true;
+  if (cap.res?.open.length) return; cap.done = true;
   if (!cap.res) {
     const p = C.parseCapture(cap.text), d = C.newMap(cap.topic), r = { id: d.id, data: C.applyCapture(d, p, { targetId: d.root.id }).next, folderId: S.newIn || null, dirty: true };
     S.maps.set(r.id, r); touchRec(r); close(); openMap(r.id); drawSide(); return toast('Đã tạo sơ đồ mới');
@@ -495,7 +502,7 @@ function openMap(id) {
 }
 function drawSide() {
   const f = C.fold(S.filter || ''), day = C.today(), items = live();
-  const row = r => { const due = C.cardsOf(r.data).filter(c => S.prog[c.id]?.lv && S.prog[c.id].due <= day).length; return `<div class="mp ${r.id === S.cur ? 'on' : ''}" draggable="true" data-map="${r.id}"><button data-act="open" data-id="${r.id}">${r.fav ? '★ ' : ''}${esc(r.data.root.title)}<small>${C.count(r.data.root)} chủ đề${due ? ` · ${due} đến hạn` : ''}${r.dirty && S.prefs.root ? ' · chờ đồng bộ' : ''}</small></button><button class="more" data-act="mapmenu" data-id="${r.id}" aria-label="Tùy chọn sơ đồ">⋯</button></div>`; };
+  const row = r => { const due = C.cardsOf(r.data).filter(c => S.prog[c.id]?.lv && S.prog[c.id].due <= day).length; return `<div class="mp ${r.id === S.cur ? 'on' : ''}" draggable="true" data-map="${r.id}"><button data-act="open" data-id="${r.id}">${r.fav ? '★ ' : ''}${esc(r.data.root.title)}<small>${C.count(r.data.root)} chủ đề${due ? ` · ${due} đến hạn` : ''}${r.dirty && S.prefs.root ? ' · chờ đồng bộ' : ''}${r.cayBad && S.prefs.root ? ' · tệp cho Claude chưa cập nhật' : ''}${clashList(r).length ? ' · cần chọn bản đúng' : ''}</small></button><button class="more" data-act="mapmenu" data-id="${r.id}" aria-label="Tùy chọn sơ đồ">⋯</button></div>`; };
   const by = (a, b) => a.data.root.title.localeCompare(b.data.root.title, 'vi'), ids = new Set(S.folders.filter(x => !x.deleted).map(x => x.id));
   const tree = (p, d) => S.folders.filter(x => !x.deleted && (ids.has(x.parentId) ? x.parentId : null) === p).sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(x => { const c = S.prefs.closed[x.id], n = items.filter(r => r.folderId === x.id).length; return `<div style="padding-left:${d ? 14 : 0}px"><div class="fo" data-folder="${x.id}"><button data-act="folder" data-id="${x.id}" aria-expanded="${!c}">${c ? '▸' : '▾'} ${esc(x.name)}${n ? ` <span class="sm">${n}</span>` : ''}</button><button class="more" data-act="foldermenu" data-id="${x.id}" aria-label="Tùy chọn thư mục">⋯</button></div>${c ? '' : `<div style="padding-left:10px">${items.filter(r => r.folderId === x.id).sort(by).map(row).join('')}${tree(x.id, d + 1)}</div>`}</div>`; }).join('');
   if (!$('#tree')) { $('#side').innerHTML = `<div class="shead"><div class="row"><button class="p grow" data-act="newmap">+ Sơ đồ mới</button><button data-act="newfolder" title="Thư mục mới">+ Thư mục</button></div><input id="flt" type="search" placeholder="Lọc theo tên sơ đồ" aria-label="Lọc theo tên sơ đồ"></div><div id="tree"></div>`; $('#flt').oninput = e => { S.filter = e.target.value; drawSide(); }; }
@@ -539,7 +546,15 @@ function drawBar() {
 }
 /** Ô ghi chú tự lưu khi ngừng gõ; mã kiến thức và nguồn được giữ nguyên. */
 function bindNote(t, id) {
-  let w; const save = () => { clearTimeout(w); if (S.prefs.lock) return; const x = rec() && node(id); if (x && C.splitNotes(x.notes).body !== t.value.trim()) edit(() => { x.notes = C.joinNotes(t.value, C.splitNotes(x.notes).meta); }); };
+  let w, was = t.value.trim(); const map = S.cur;
+  const save = () => {
+    clearTimeout(w); if (S.prefs.lock || S.cur !== map) return; const x = rec() && node(id); if (!x) return; const s = C.splitNotes(x.notes), typed = t.value.trim();
+    if (s.body === typed) { was = typed; return; }
+    if (typed === was) { t.value = was = s.body; return; }                       // chưa gõ gì: ghi chú đã đổi ở nơi khác hoặc vừa hoàn tác, không ghi đè
+    const m = s.body === was ? { body: typed, clash: [] } : C.mergeBody(typed, s.body, was);
+    edit(() => { const n = node(id); n.notes = C.joinNotes(m.body, s.meta); if (m.clash.length) n.clash = [...(n.clash || []), ...m.clash]; }); was = m.body.trim(); if (was !== typed) t.value = was;
+    if (m.clash.length) toast('Ghi chú này vừa được sửa ở máy khác, cần chọn bản đúng', 'Chọn', () => clashBox(id), 15000);
+  };
   t.onchange = save; t.oninput = () => { clearTimeout(w); w = setTimeout(save, 900); }; return save;
 }
 let noteSave = null;
@@ -561,6 +576,7 @@ function drawInfo() {
   box.innerHTML = `<div class="row" style="flex-wrap:nowrap;align-items:flex-start"><div class="grow"><p class="sm dim" style="margin:0 0 4px">${esc(e.path.slice(0, -1).join(' › ') || (e.parent ? root().title : 'Chủ đề gốc'))}</p><h2>${esc(n.title)}</h2></div><button class="ic" data-act="info" aria-label="Đóng chi tiết">✕</button></div>
    <h3 class="${s.body ? '' : 'nob'}"><label for="nt">Ghi chú</label></h3><textarea id="nt" class="${s.body ? '' : 'nob'}" ${S.prefs.lock ? 'readonly' : ''} rows="6" placeholder="Giải thích, cơ chế, ngưỡng, điểm dễ nhầm…">${esc(s.body)}</textarea>
    ${n.children.length || e.parent ? `<div class="kids">${n.children.length ? '<h3>Các ý con</h3>' : ''}${n.children.map(k => { const b = C.splitNotes(k.notes).body; return `<button data-act="kid" data-id="${esc(k.id)}"><b>${esc(k.title)}</b>${b ? `<span>${esc(b)}</span>` : ''}</button>`; }).join('')}${e.parent ? `<button class="g" data-act="kid" data-id="${esc(e.parent.id)}">↑ ${esc(e.parent.title)}</button>` : ''}</div>` : ''}
+   ${C.clashesOf(n).length ? `<div class="cz on"><b>Nhánh này có hai bản khác nhau</b><div class="row"><button data-act="clash" data-id="${esc(n.id)}">Chọn bản đúng</button></div></div>` : ''}
    ${s.qa.map(q => `<h3>Câu hỏi tự kiểm tra</h3><details><summary>${esc(q.q)}</summary><p style="white-space:pre-wrap">${esc(q.a)}</p></details>`).join('')}
    ${s.cases.length ? `<p class="sm dim">${s.cases.length} tình huống lâm sàng</p>` : ''}<div class="row ed" style="margin-top:9px"><button data-act="editquiz">+ Câu hỏi</button><button data-act="reladd">⇄ Nối nhánh</button></div>
    <h3>Tài liệu và ảnh</h3>${A.map(a => { const d = S.blobs.get(a.id), u = C.safeUrl(a.url || a.webViewLink); return `<div class="att">${a.kind === 'image' && d ? `<img src="${esc(d)}" alt="" data-act="zoomimg" data-id="${a.id}">` : ''}${C.videoOf(a) ? `<button class="lk" data-act="playvideo" data-id="${esc(a.id)}">▶ ${esc(a.name)}</button>` : u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.name)}</a>` : `<span class="nm" title="${esc(a.name)}">${esc(a.name)}</span>`}<button class="more" data-act="attmenu" data-id="${a.id}" aria-label="Tùy chọn tệp">⋯</button></div>${a.kind === 'audio' ? audioRow(a) : ''}${a.kind === 'image' && d ? `<div class="aud${hasMask(a) ? '' : ' ed'}"><button data-act="${hasMask(a) ? 'zoomimg' : 'maskedit'}" data-id="${esc(a.id)}">▧ ${hasMask(a) ? `Tự gọi tên ${C.masksOf(a).length} nhãn` : 'Che nhãn để ôn'}</button></div>` : ''}`; }).join('')}
@@ -612,6 +628,22 @@ function editQuiz(id) {
   const t = $('#qe'), put = x => { t.value = (t.value.trim() ? t.value.trim() + '\n\n' : '') + x; t.focus(); t.scrollTop = t.scrollHeight; };
   $('#qa1').onclick = () => put('Hỏi: \nĐáp: '); $('#qa2').onclick = () => put('Ca: \nHỏi: \nĐáp: \nThêm: \nHỏi: \nĐáp: ');
   $('#qs').onclick = () => { const o = C.setQuiz(n.notes, t.value); if (o.bad.length) { $('#qw').textContent = `Chưa đúng mẫu ở: "${o.bad[0].slice(0, 60)}". Cần có đủ Hỏi, và tình huống phải có dữ kiện sau chữ Ca.`; return; } close(); edit(() => { node(id).notes = o.notes; }); toast('Đã lưu câu hỏi'); };
+}
+
+/* ---------- Hai bản khác nhau, chờ người học chọn ---------- */
+const clashList = r => (r ? [r] : live()).flatMap(r => { const l = []; C.walk(r.data.root, n => C.clashesOf(n).forEach(c => l.push({ r, n, c }))); return l; });
+let cz = null;
+/** id: chỉ một nhánh; bỏ trống: mọi sơ đồ. */
+function clashBox(id, mapId) {
+  const r = mapId && S.maps.get(mapId); cz = { id, r: id ? r || rec() : null }; cz.list = clashList(cz.r).filter(x => !id || x.n.id === id); if (!cz.list.length) return close();
+  const one = (i, v, t, both) => `<div class="opt"><p>${esc(t || (both ? '(bỏ phần này)' : '(trống)'))}</p><button data-act="clashpick" data-i="${i}" data-v="${v}">Dùng bản này</button></div>`;
+  dialog('Chọn bản đúng', `<p class="sm dim" style="margin:0">Hai nơi đã ghi khác nhau. Chọn bản đúng, bản kia sẽ được bỏ. Hai bản trước khi gộp vẫn nằm trong Lịch sử phiên bản.</p>${cz.list.slice(0, 60).map(({ r, n, c }, i) => `<div class="cz on"><p class="sm dim">${esc([r.data.root.title, ...(C.index(r.data.root).get(n.id)?.path || [])].join(' › '))}</p><b>${c.f === 'Đáp' ? 'Đáp án: ' + esc(c.of) : c.f === 'Ca' ? 'Tình huống' : 'Ghi chú'}</b><div class="two">${one(i, 'a', c.a, 1)}${one(i, 'b', c.b, 1)}</div>${c.f === 'Ghi chú' ? `<div class="row"><button data-act="clashpick" data-i="${i}" data-v="both">Giữ cả hai</button></div>` : ''}</div>`).join('')}`, true);
+}
+function clashPick(i, v) {
+  const x = cz?.list[i]; if (!x) return; const n = nodeIn(x.r.id, x.n.id); if (!n) return clashBox(cz.id, cz.r?.id);
+  if (x.r.id === S.cur && S.mode === 'map') edit(() => C.settle(n, x.c, v), true);
+  else { if (x.r.id === S.cur) { S.undo.push([JSON.stringify(x.r.data.root), [...S.sel]]); S.redo = []; } C.settle(n, x.c, v); touchRec(x.r); }
+  drawSide(); if (st) { st.sig = ''; freshCards(); } const y = $('#dlg .db')?.scrollTop; clashBox(cz.id, cz.r?.id); if ($('#dlg').open) $('#dlg .db').scrollTop = y; else toast('Đã chọn xong');
 }
 
 /* ---------- Nối các nhánh, trong một sơ đồ hoặc giữa hai sơ đồ ---------- */
@@ -712,27 +744,32 @@ function drawStudy() {
       ${q.list.length ? '<button class="p" data-act="start">Bắt đầu ôn</button>' : cards.length ? `<button data-act="startx">${seen < cards.length ? `Học thêm ${S.prefs.fresh || 10} ý mới` : 'Ôn thêm ý còn yếu'}</button>` : ''}</div></div>`;
     $('#sc').onchange = e => { S.scope = { ...(e.target.value && { map: e.target.value }), ...(S.scope?.kind && { kind: S.scope.kind }) }; drawStudy(); }; if ($('#sq0')) $('#sq0').onchange = e => { S.scope = { ...S.scope, kind: e.target.value }; drawStudy(); }; $('#fr').onchange = e => { S.prefs.fresh = +e.target.value; savePrefs(); drawStudy(); dueBadge(); }; return;
   }
-  const c = st.list[st.i];
+  const c = st.list[st.i], two = c && C.clashesOf(c.node).length ? `<div class="cz on"><b>Ý này có hai bản khác nhau, chưa chọn bản đúng</b><div class="row"><button data-act="clash" data-m="${c.mapId}" data-id="${esc(c.node.id)}">Chọn bản đúng</button></div></div>` : '';
   if (!c) {
     const w = st.log.filter(l => l.g < 3); el.innerHTML = `<div class="page"><h2>Xong ${st.log.length} ý</h2><p class="dim">${w.length ? `${w.length} ý chưa chắc sẽ quay lại sớm. Nên nhờ Claude giảng lại các ý này.` : 'Các ý đều tự giải thích được. Lần ôn tới được giãn xa hơn.'}</p><div class="card">${w.map(l => weakRow(l.c)).join('') || 'Không có ý yếu.'}</div><div class="row" style="margin-top:16px"><button class="p" data-act="copyresult">Sao chép kết quả cho Claude</button><button data-act="endstudy">Về trang ôn tập</button></div></div>`; return;
   }
-  if (c.type === 'case') return drawCase(el, c);
+  if (c.type === 'case') return drawCase(el, c, two);
   const n = c.node, im = (n.attachments || []).filter(a => a.kind === 'image' && S.blobs.has(a.id)), ln = (n.attachments || []).filter(a => a.kind === 'link' && C.safeUrl(a.url) && !C.videoOf(a)), vd = (n.attachments || []).filter(C.videoOf), mk = im.filter(hasMask), qa = c.notes.qa[(S.prog[c.id]?.h.length || 0) % (c.notes.qa.length || 1)], day = C.today();
   const ask = qa ? qa.q : n.title, hint = qa ? n.title : c.type === 'mask' ? 'Gọi tên từng cấu trúc bị che trên ảnh' : c.type === 'list' ? `Kể lại ${n.children.length} ý thuộc nhánh này` : 'Giải thích ý này bằng lời của bạn: cơ chế, điều kiện, ngoại lệ';
   const kids = n.children.length ? `<p class="sm dim" style="margin:12px 0 0">Các ý con</p><ul>${n.children.map(k => `<li>${esc(k.title)}${C.splitNotes(k.notes).body ? ` <span class="dim">– ${esc(C.splitNotes(k.notes).body.split('\n')[0])}</span>` : ''}</li>`).join('')}</ul>` : '';
   el.innerHTML = `<div class="page"><div class="row" style="margin-bottom:10px"><span class="dim grow sm">${st.i + 1}/${st.list.length}</span><button class="g" data-act="endstudy">Dừng</button></div><div class="track"><i style="width:${st.i / st.list.length * 100}%"></i></div>
-   <div class="card"><p class="dim sm" style="margin:0">${esc([c.topic, ...c.path].join(' › '))}</p><p class="q">${esc(ask)}</p><p class="dim" style="margin:0">${esc(hint)}</p>${mk.length ? `${c.type === 'mask' ? '' : '<p class="dim sm" style="margin:12px 0 0">Gọi tên các nhãn bị che, rồi chạm từng ô để mở</p>'}${mk.map(a => occ(a, st.open)).join('')}` : ''}
+   ${two}<div class="card"><p class="dim sm" style="margin:0">${esc([c.topic, ...c.path].join(' › '))}</p><p class="q">${esc(ask)}</p><p class="dim" style="margin:0">${esc(hint)}</p>${mk.length ? `${c.type === 'mask' ? '' : '<p class="dim sm" style="margin:12px 0 0">Gọi tên các nhãn bị che, rồi chạm từng ô để mở</p>'}${mk.map(a => occ(a, st.open)).join('')}` : ''}
    ${st.open ? `<div class="ans">${qa ? `<p>${esc(qa.a || 'Chưa có đáp án ghi sẵn.')}</p>` : ''}${c.notes.body ? `<p>${esc(c.notes.body)}</p>` : ''}${im.filter(a => !hasMask(a)).map(a => `<img src="${esc(S.blobs.get(a.id))}" alt="${esc(a.name)}" data-act="zoomimg" data-id="${a.id}">`).join('')}${(n.attachments || []).filter(a => a.kind === 'audio').map(a => `<p class="sm dim" style="margin:8px 0 0;font-size:13px">${esc(a.name)}</p>${audioRow(a)}`).join('')}${kids}<div class="row" style="margin-top:12px">${vd.map(a => `<button data-act="playvideo" data-id="${esc(a.id)}">▶ ${esc(a.name)}</button>`).join('')}${ln.map(a => `<a href="${esc(C.safeUrl(a.url))}" target="_blank" rel="noopener">↗ ${esc(a.name)}</a>`).join('')}<button class="g" data-act="goto" data-m="${c.mapId}" data-id="${c.node.id}">Xem trên sơ đồ</button></div></div>
    ${gradeRow(c)}` : '<button class="p" data-act="reveal" style="width:100%;margin-top:22px;min-height:48px">Mở đáp án</button>'}${st.open ? '' : `<button class="g" data-act="recstudy" data-m="${c.mapId}" data-id="${c.node.id}" style="width:100%;margin-top:6px">● Ghi âm lời giảng của tôi</button>`}</div></div>`; el.scrollTop = 0;
 }
 const gradeRow = c => { const day = C.today(), nx = g => { const r = C.grade(S.prog[c.id], g, day), d = C.daysBetween(day, r.due); return d <= 1 ? 'ôn lại ngày mai' : `sau ${d} ngày`; }; return `<div class="gr">${[[1, 'Không nhớ'], [2, 'Nhớ một phần'], [3, 'Giải thích đúng'], [4, 'Vận dụng được']].map(([g, t]) => `<button data-act="grade" data-v="${g}" style="--c:var(--l${g})" title="Phím ${g}">${t}<small>${nx(g)}</small></button>`).join('')}</div>`; };
 /** Tình huống: mở dần từng dữ kiện, chỉ chấm sau bước cuối. */
-function drawCase(el, c) {
+function drawCase(el, c, two = '') {
   st.step ||= 0; const n = c.steps.length, last = st.step >= n - 1;
   el.innerHTML = `<div class="page"><div class="row" style="margin-bottom:10px"><span class="dim grow sm">${st.i + 1}/${st.list.length} · Tình huống, bước ${st.step + 1}/${n}</span><button class="g" data-act="endstudy">Dừng</button></div><div class="track"><i style="width:${st.i / st.list.length * 100}%"></i></div>
-   <div class="card">${c.steps.slice(0, st.step + 1).map((x, i) => { const now = i === st.step, shown = !now || st.open; return `<div class="cs ${now ? 'now' : ''}">${x.fact ? `<p class="cf"><b>${i ? 'Diễn biến' : 'Tình huống'}</b>${esc(x.fact)}</p>` : ''}${x.q ? `<p class="${now ? 'q' : 'cq'}">${esc(x.q)}</p>` : ''}${shown && x.q ? `<div class="ans"><p>${esc(x.a || 'Chưa có đáp án ghi sẵn.')}</p></div>` : ''}</div>`; }).join('')}
+   ${two}<div class="card">${c.steps.slice(0, st.step + 1).map((x, i) => { const now = i === st.step, shown = !now || st.open; return `<div class="cs ${now ? 'now' : ''}">${x.fact ? `<p class="cf"><b>${i ? 'Diễn biến' : 'Tình huống'}</b>${esc(x.fact)}</p>` : ''}${x.q ? `<p class="${now ? 'q' : 'cq'}">${esc(x.q)}</p>` : ''}${shown && x.q ? `<div class="ans"><p>${esc(x.a || 'Chưa có đáp án ghi sẵn.')}</p></div>` : ''}</div>`; }).join('')}
    ${st.open || !c.steps[st.step].q ? last ? `<p class="dim sm">Thuộc nhánh: ${esc([c.topic, ...c.path, c.node.title].join(' › '))} <button class="g" data-act="goto" data-m="${c.mapId}" data-id="${c.node.id}">Xem trên sơ đồ</button></p>${gradeRow(c)}` : '<button class="p" data-act="nextfact" style="width:100%;margin-top:18px;min-height:48px">Xem diễn biến tiếp theo</button>' : '<button class="p" data-act="reveal" style="width:100%;margin-top:18px;min-height:48px">Mở đáp án</button>'}</div></div>`;
   const cur = el.querySelector('.cs.now'); st.step || st.open ? cur.scrollIntoView({ block: st.open ? 'nearest' : 'start' }) : el.scrollTop = 0; if (st.open) el.querySelector('.card').lastElementChild.scrollIntoView({ block: 'nearest' });
+}
+/** Thẻ đang ôn được chụp lúc bắt đầu. Khi sơ đồ đổi (đồng bộ, chọn bản đúng) thì lấy lại nội dung mới, không để đáp án cũ. */
+function freshCards() {
+  if (!st?.list.length) return; const now = new Map(cardsAll().map(c => [c.id, c])), cur = st.list[st.i], sig = c => c && JSON.stringify([c.node.title, c.node.notes, c.node.children.map(k => [k.title, k.notes])]), was = st.sig ?? sig(cur);
+  st.list = st.list.map(c => now.get(c.id) || c); st.sig = undefined; const next = st.list[st.i]; if (S.mode === 'study' && next && sig(next) !== was) { if (next.steps && st.step >= next.steps.length) st.step = 0; drawStudy(); }
 }
 const caseMore = c => c?.type === 'case' && (st.step || 0) < c.steps.length - 1;
 function start(extra) { const l = C.queue(scopeCards(), S.prog, { fresh: extra ? S.prefs.fresh || 10 : S.prefs.fresh, extra }).list; st = { list: l, i: 0, open: false, log: [], again: new Set() }; drawStudy(); }
@@ -793,7 +830,7 @@ async function importFiles(files) {
     for (const x of list) {
       const m = C.normalizeMap(x.data), aud = []; C.walk(m.root, n => (n.attachments || []).forEach(a => { if (a.kind === 'audio' && a.data && (a.pending || a.driveFile)) aud.push(a); }));
       for (const a of aud) { await DB.putFile(C.fileKey(a), await (await fetch(a.data)).blob()); delete a.data; } const heavy = new Map(); C.dehydrate(m, heavy); for (const [id, v] of heavy) await addBlob(id, v); let r = S.maps.get(m.id);
-      if (r && !r.deleted) { if (!C.sameContent(r.data, m)) { await DB.snapshot(r.id, r.data, 'Trước khi nhập file'); r.data = C.mergeMaps(null, r.data, m).map; touchRec(r); toast(`"${m.root.title}" đã có sẵn: đã gộp hai bản`); } }
+      if (r && !r.deleted) { if (!C.sameContent(r.data, m)) { await DB.snapshot(r.id, r.data, 'Trước khi nhập file'); r.data = C.mergeMaps(null, r.data, m).map; touchRec(r); const k = clashList(r).length; toast(`"${m.root.title}" đã có sẵn: đã gộp hai bản${k ? `, ${k} chỗ khác nhau cần chọn` : ''}`, k ? 'Chọn' : '', () => clashBox(), k ? 20000 : 5000); } }
       else { r = { id: m.id, data: m, folderId: x.folderId || null, dirty: true }; S.maps.set(m.id, r); touchRec(r); } last = m.id; n++;
     }
   } catch (e) { toast(`Không nhập được ${f.name}: ${e instanceof SyntaxError ? 'tệp hỏng' : e.message}`); }
@@ -822,10 +859,12 @@ async function png() {
 /* ---------- Google Drive ---------- */
 const host = { get maps() { return S.maps; }, get folders() { return S.folders; }, get blobs() { return S.blobs; }, get progress() { return S.prog; }, progressDirty: 0, progressMd5: '', ignored: new Set(),
   saveMap: r => DB.putMap(r), saveBlob: addBlob, saveFolders, saveProgress: async p => { S.prog = p; await DB.set('prog', p); }, snapshot: DB.snapshot, dropMap, files: {}, getFile: DB.getFile, saveFiles: () => DB.set('files', host.files), onRemote: r => { if (r.id === S.cur) { S.undo = []; S.redo = []; } } };
-let busy = false, err = '';
+let busy = false, err = '', cayTold = '', cayTry = 0;
+/** Sơ đồ có tệp cây (bản Claude đọc) chưa ghi được lên Drive. */
+const cayBad = () => live().filter(r => r.cayBad && r.driveId);
 function setSync() {
   const b = $('#sync'), wait = [...S.maps.values()].some(r => r.dirty || r.moved || r.deleted) || host.progressDirty, on = G.connected();
-  const [c, t] = !S.prefs.root ? ['', 'Chỉ lưu trên máy này'] : busy ? ['busy', 'Đang đồng bộ…'] : err ? ['err', err] : !on ? ['wait', wait ? 'Có thay đổi, bấm để đồng bộ' : 'Bấm để nối lại Drive'] : !navigator.onLine ? ['wait', 'Mất mạng, đã lưu trên máy'] : wait ? ['wait', 'Chờ đồng bộ'] : ['ok', 'Đã đồng bộ Drive'];
+  const [c, t] = !S.prefs.root ? ['', 'Chỉ lưu trên máy này'] : busy ? ['busy', 'Đang đồng bộ…'] : err ? ['err', err] : !on ? ['wait', wait ? 'Có thay đổi, bấm để đồng bộ' : 'Bấm để nối lại Drive'] : !navigator.onLine ? ['wait', 'Mất mạng, đã lưu trên máy'] : wait ? ['wait', 'Chờ đồng bộ'] : cayBad().length ? ['wait', 'Tệp cho Claude chưa cập nhật, sẽ thử lại'] : ['ok', 'Đã đồng bộ Drive'];
   b.className = c; b.lastElementChild.textContent = t; b.title = t;
 }
 async function sync(manual = false) {
@@ -835,11 +874,14 @@ async function sync(manual = false) {
     const cur = S.cur, before = rec()?.data, r = await G.syncAll(host, S.prefs.root.id); S.prefs.last = Date.now(); savePrefs(); await DB.set('progDirty', host.progressDirty);
     if (rec() && rec().data !== before) { S.sel = S.sel.filter(id => node(id)); if (!S.sel.length) S.sel = [root().id]; if (S.focus && !node(S.focus)) S.focus = null; if (!editing) draw(); } else drawInfo();
     if (!cur && live().length) openMap(live().sort((a, b) => (b.opened || 0) - (a.opened || 0) || (a.data.updatedAt < b.data.updatedAt ? 1 : -1))[0].id);
-    drawSide(); if (S.mode === 'progress') drawProgress(); if (S.mode === 'study' && !st) drawStudy();
-    if (r.merged.length) { const k = r.merged.flatMap(m => m.notes.map(n => ({ ...n, map: m }))); toast(`Đã gộp thay đổi từ hai máy: ${r.merged.map(m => m.title).join(', ')}`, k.length ? `Xem ${k.length} chỗ` : '', () => dialog('Chỗ cần xem lại sau khi gộp', `<p class="dim sm">Không có nội dung nào bị bỏ. Hai bản trước khi gộp nằm trong Lịch sử phiên bản.</p>${k.map(n => `<button class="weak" data-act="goto" data-m="${n.map.id}" data-id="${n.id}"><span><b>${esc(n.title)}</b><br><span class="sm dim">${esc(n.why)}</span></span></button>`).join('')}`), 12000); }
+    drawSide(); if (S.mode === 'progress') drawProgress(); if (S.mode === 'study' && !st) drawStudy(); if (r.down || r.merged.length) { freshCards(); noteSave?.(); }
+    const two = r.merged.flatMap(m => S.maps.has(m.id) ? clashList(S.maps.get(m.id)) : []).length;
+    if (two) toast(`Hai máy ghi khác nhau ở ${two} chỗ. Cần chọn bản đúng`, 'Chọn', () => clashBox(), 30000); else if (r.merged.length) { const k = r.merged.flatMap(m => m.notes.map(n => ({ ...n, map: m }))); toast(`Đã gộp thay đổi từ hai máy: ${r.merged.map(m => m.title).join(', ')}`, k.length ? `Xem ${k.length} chỗ` : '', () => dialog('Chỗ cần xem lại sau khi gộp', `<p class="dim sm">Không có nội dung nào bị bỏ. Hai bản trước khi gộp nằm trong Lịch sử phiên bản.</p>${k.map(n => `<button class="weak" data-act="goto" data-m="${n.map.id}" data-id="${n.id}"><span><b>${esc(n.title)}</b><br><span class="sm dim">${esc(n.why)}</span></span></button>`).join('')}`), 12000); }
     else if (manual) toast(r.down || r.up ? `Đã đồng bộ: nhận ${r.down}, gửi ${r.up} sơ đồ` : 'Mọi thứ đã khớp với Drive', '', null, 2500); if (r.removed.length) toast(`Đã gỡ theo Drive: ${r.removed.join(', ')}`);
   } catch (e) { console.error(e); err = e.auth ? '' : e instanceof TypeError ? 'Mạng gián đoạn, sẽ thử lại' : e.message; if (!e.auth) soon(60000); }
-  busy = false; setSync(); if (!err && [...S.maps.values()].some(r => r.dirty)) soon();
+  const bad = cayBad().map(r => r.data.root.title), told = bad.sort().join(', ');
+  if (bad.length && told !== cayTold) toast(`Chưa cập nhật được tệp để Claude đọc: ${told}. Sơ đồ đầy đủ vẫn an toàn, trang sẽ tự ghi lại.`, '', null, 9000); cayTold = told; cayTry = bad.length ? cayTry + 1 : 0;
+  busy = false; setSync(); if (!err && [...S.maps.values()].some(r => r.dirty)) soon(); else if (!err && bad.length) soon(Math.min(6e4 * 2 ** (cayTry - 1), 6e5));
 }
 async function connect() {
   const v = $('#cid') ? $('#cid').value.trim() : S.prefs.clientId; if (!/^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(v)) return toast('Mã Client ID chưa đúng. Mã kết thúc bằng .apps.googleusercontent.com');
@@ -848,7 +890,7 @@ async function connect() {
 function driveBox() {
   const p = S.prefs, on = G.connected(); G.prepare().catch(() => {});
   dialog('Google Drive', `${on ? `<p>Đã kết nối <b>${esc(p.email)}</b></p>` : ''}
-   ${on ? `<p>${p.root ? `Sơ đồ được lưu tại thư mục <b>${esc(p.root.name)}</b>${p.last ? `<br><span class="dim sm">Đồng bộ gần nhất ${new Date(p.last).toLocaleString('vi-VN')}</span>` : ''}` : 'Chưa tìm thấy thư mục sơ đồ. Hãy chọn thư mục trên Shared Drive.'}</p><div class="row">${p.root ? '<button class="p" data-act="syncnow">Đồng bộ ngay</button>' : ''}<button data-act="pickroot">${p.root ? 'Đổi thư mục' : 'Chọn thư mục Shared Drive'}</button>${p.root ? '' : '<button data-act="mkroot">Tạo thư mục mới trong My Drive</button>'}</div>
+   ${on ? `<p>${p.root ? `Sơ đồ được lưu tại thư mục <b>${esc(p.root.name)}</b>${p.last ? `<br><span class="dim sm">Đồng bộ gần nhất ${new Date(p.last).toLocaleString('vi-VN')}</span>` : ''}` : 'Chưa tìm thấy thư mục sơ đồ. Hãy chọn thư mục trên Shared Drive.'}</p>${cayBad().length ? `<p class="warn">Tệp để Claude đọc chưa cập nhật: ${esc(cayBad().map(r => r.data.root.title).join(', '))}. Trang sẽ tự ghi lại, hoặc bấm Đồng bộ ngay. Trong lúc chờ, Claude có thể đọc phải bản cũ của các sơ đồ này.</p>` : ''}<div class="row">${p.root ? '<button class="p" data-act="syncnow">Đồng bộ ngay</button>' : ''}<button data-act="pickroot">${p.root ? 'Đổi thư mục' : 'Chọn thư mục Shared Drive'}</button>${p.root ? '' : '<button data-act="mkroot">Tạo thư mục mới trong My Drive</button>'}</div>
    <label class="ck"><input type="checkbox" id="au" ${p.auto ? 'checked' : ''}><span>Tự đồng bộ khi có thay đổi</span></label><p class="sm dim">Google chỉ cho mỗi lần kết nối khoảng 1 giờ. Hết giờ, nút trạng thái chuyển vàng, bấm một lần là nối lại. Trong lúc đó mọi thay đổi vẫn được lưu trên máy.</p>`
     : `<label for="cid">OAuth Client ID</label><input id="cid" value="${esc(p.clientId)}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"><p class="sm dim">Dùng đúng mã của trang cũ để thấy ngay các sơ đồ đã có. Không nhập mật khẩu hay Client Secret.</p><button class="p" data-act="connect">Kết nối tài khoản Google</button>
    <details><summary>Lần đầu dùng ở địa chỉ này</summary><p class="sm" style="margin-top:8px">Mở Google Cloud Console → APIs &amp; Services → Credentials → chọn Client ID đang dùng → mục Authorized JavaScript origins → Add URI, dán địa chỉ sau rồi Save:</p><p class="row"><code>${esc(location.origin)}</code><button data-act="copyorigin">Sao chép</button></p></details>`}`);
@@ -862,9 +904,10 @@ const A = {
   sync: () => { if (!S.prefs.root || !S.prefs.clientId) driveBox(); else if (!G.connected()) connect(); else sync(true); }, syncnow: () => { close(); sync(true); }, connect, copyorigin: () => copy(location.origin, 'Đã chép địa chỉ'),
   pickroot: async () => { const d = $('#dlg'); d.close(); try { const f = await G.pickFolder(S.prefs.clientId); if (f) { if (S.prefs.root && S.prefs.root.id !== f.id) { for (const r of S.maps.values()) { r.driveId = r.md5 = r.cayId = r.base = undefined; r.dirty = true; } S.folders.forEach(x => { x.driveId = undefined; }); await saveFolders(); } S.prefs.root = f; savePrefs(); sync(true); } } catch (e) { toast('Không mở được bảng chọn: ' + e.message); } },
   mkroot: async () => { try { const f = await G.mkdir('MindMap Studio'); S.prefs.root = { id: f.id, name: f.name }; savePrefs(); close(); sync(true); } catch (e) { toast(e.message); } },
-  menu: e => menu(...here(e), [['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], rec() && ['Sao chép vị trí nhánh cho Claude', () => copyPos()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys], ['Kiểm tra bản mới', () => checkNew(true)]].filter(i => i !== undefined)),
+  clash: (e, b) => clashBox(b.dataset.id || b.closest('.n')?.dataset.id, b.dataset.m), clashpick: (e, b) => clashPick(+b.dataset.i, b.dataset.v),
+  menu: e => menu(...here(e), [...(clashList().length ? [[`Chọn bản đúng (${clashList().length} chỗ)`, () => clashBox()], null] : []), ['Google Drive', driveBox], ['Nhập file JSON hoặc Markdown', () => pickFile('', importFiles, true)], ['Xuất và sao lưu', () => exportBox()], rec() && ['Lịch sử phiên bản', () => history()], rec() && ['Sao chép vị trí nhánh cho Claude', () => copyPos()], null, [document.documentElement.dataset.theme === 'dark' ? 'Giao diện sáng' : 'Giao diện tối', () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; localStorage.setItem('mm-theme', t); }], ['Phím tắt', keys], ['Kiểm tra bản mới', () => checkNew(true)]].filter(i => i !== undefined)),
   open: (e, b) => { S.back = null; openMap(b.dataset.id); setMode('map'); }, folder: (e, b) => { S.prefs.closed[b.dataset.id] = !S.prefs.closed[b.dataset.id]; savePrefs(); drawSide(); }, newmap: () => newMap(), newfolder: () => newFolder(), mapmenu: (e, b) => mapMenu(b.dataset.id, ...here(e)), foldermenu: (e, b) => folderMenu(b.dataset.id, ...here(e)),
-  capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; preview(); }), capok: capOk,
+  capture: () => capture(), cappaste: async () => { try { cap.text = await navigator.clipboard.readText(); $('#capt').value = cap.text; cap.overrides = {}; cap.decide = {}; preview(); } catch { $('#capt').focus(); toast('Trình duyệt chặn đọc bộ nhớ tạm. Bấm vào khung rồi dán.'); } }, capfile: () => pickFile('', async l => { cap.text = await l[0].text(); $('#capt').value = cap.text; cap.overrides = {}; cap.decide = {}; preview(); }), capok: capOk,
   copypos: () => copyPos(), posbranch: () => copyPos(primary()), child: () => addChild(), sib: () => addSibling(), img: pickImages, note: () => openNote(), notenode: (e, b) => openNote(b.closest('.n').dataset.id, false), noteclose: closeNote, rec: () => record(), audio: pickAudio, recpause: pauseRec, recdone: finishRec, reccancel: cancelRec, playatt: (e, b) => play(b.dataset.id), play: (e, b) => { const id = b.closest('.n').dataset.id, a = node(id).attachments.find(x => x.kind === 'audio'); body.classList.remove('noinfo'); pick(id); play(a.id); },
   recstudy: (e, b) => record(b.dataset.m, b.dataset.id), undo: () => step(S.undo, S.redo), redo: () => step(S.redo, S.undo), del: remove,
   hide: () => { S.prefs.hide = !S.prefs.hide; S.reveal.clear(); savePrefs(); draw(); if (S.prefs.hide) toast('Đã che các ý. Tự nhớ lại rồi bấm từng ý để mở.'); },

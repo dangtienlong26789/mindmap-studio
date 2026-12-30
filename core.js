@@ -56,6 +56,7 @@ export function normalizeMap(d) {
     if (n.attachments !== undefined && !Array.isArray(n.attachments)) delete n.attachments;
     if (n.icons !== undefined) { n.icons = ST.tidy(n.icons); if (!n.icons.length) delete n.icons; }
     if (n.task !== undefined && n.task !== 'todo' && n.task !== 'done') delete n.task;
+    if (n.clash !== undefined) { const ok = l => Array.isArray(l) && l.every(x => typeof x === 'string'); n.clash = (Array.isArray(n.clash) ? n.clash : []).filter(c => c && ok(c.a) && ok(c.b)).map(({ a, b }) => ({ a, b })); if (!n.clash.length) delete n.clash; }
     if (n.links !== undefined) { n.links = (Array.isArray(n.links) ? n.links : []).filter(l => l && typeof l.to === 'string' && (l.to !== n.id || (l.map && l.map !== d.id))).map(l => ({ id: String(l.id || uid()), to: l.to, ...(typeof l.map === 'string' && l.map !== d.id && { map: l.map }), text: String(l.text ?? '').slice(0, 80) })); if (!n.links.length) delete n.links; }
     n.children.forEach(walkRaw);
   }
@@ -140,7 +141,7 @@ export function splitNotes(notes) {
   return out;
 }
 export const joinNotes = (body, meta) => [body.trim(), ...meta].filter(Boolean).join('\n');
-const flat1 = t => String(t ?? '').split(/\s+/).filter(Boolean).join(' ');   // so nguyên chữ hoa, chữ thường: mg khác Mg
+const flat1 = t => String(t ?? '').normalize('NFC').split(/\s+/).filter(Boolean).join(' ');   // so nguyên chữ hoa, chữ thường: mg khác Mg
 const answers = a => a.split('\n').map(x => 'Đáp: ' + x);
 /** Đính chính: thay đáp án của câu trùng câu hỏi, thay tình huống trùng dữ kiện mở đầu, giữ nguyên vị trí và mọi dòng khác. */
 function fixQuiz(meta, inc, fix) {
@@ -154,15 +155,76 @@ function fixQuiz(meta, inc, fix) {
   }
   return out;
 }
-const OTHER = ' (bản khác)', plainQ = q => key(q).replace(key(OTHER), '').trim();
-/** Hai bản ghi chú khác nhau: cùng câu hỏi mà khác đáp án thì giữ thành hai câu riêng, không dồn hai đáp án vào một câu. */
-function mergeMeta(a, c) {
-  const have = new Set(a.meta), out = [...a.meta, ...c.meta.filter(x => !have.has(x) && !/^\s*(Hỏi|Đáp):/.test(x) && !(a.kid && /^\s*KID:/.test(x)))], qa = [...a.qa];
-  for (const q of c.qa) {
-    const mine = qa.filter(x => plainQ(x.q) === plainQ(q.q)); if (mine.length && (!q.a || mine.some(x => flat1(x.a) === flat1(q.a)))) continue;
-    const n = { q: mine.length && key(q.q) === plainQ(q.q) ? q.q + OTHER : q.q, a: q.a }; qa.push(n); out.push('Hỏi: ' + n.q, ...(n.a ? answers(n.a) : []));
+const OTHER = ' (bản khác)', plainQ = q => key(q).replace(key(OTHER), '').trim(), isOther = q => key(q) !== plainQ(q);
+const factOf = l => key(parseCase(l).steps[0].fact), isCase = l => /^\s*Ca:/.test(l) && !!parseCase(l);
+/** Gộp ba chiều theo dòng: o là bản gốc chung (null nếu không có). Bên nào sửa thì lấy bên đó; bản đã bị thay không quay lại.
+ *  Hai bên cùng sửa một chỗ: giữ đủ hai bản để không mất chữ, và ghi vào clash để người học chọn. */
+export function mergeBody(a, b, o) {
+  const L = t => String(t || '').split('\n').filter(l => l.trim()), A = L(a), B = L(b), O = o == null ? null : L(o), sig = l => l.map(flat1).join('\n'), has = (l, x) => l.some(y => flat1(y) === flat1(x)), minus = (x, y) => x.filter(l => !has(y, l));
+  if (!minus(A, B).length && !minus(B, A).length) return { body: String(a || ''), clash: [] };
+  if (O && sig(A) === sig(O)) return { body: String(b || ''), clash: [] }; if (O && sig(B) === sig(O)) return { body: String(a || ''), clash: [] };
+  if (!O) { const x = minus(A, B), y = minus(B, A); return { body: [...A, ...y].join('\n'), clash: x.length && y.length ? [{ a: x, b: y }] : [] }; }
+  const lcs = (x, y) => { const t = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0)); for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) t[i][j] = flat1(x[i]) === flat1(y[j]) ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1]); const m = new Map(); for (let i = 0, j = 0; i < x.length && j < y.length;) if (flat1(x[i]) === flat1(y[j])) m.set(i++, j++); else t[i + 1][j] >= t[i][j + 1] ? i++ : j++; return m; };
+  const ma = lcs(O, A), mb = lcs(O, B), out = [], clash = []; let i0 = 0, a0 = 0, b0 = 0;
+  const chunk = (os, as, bs) => {
+    if (!minus(as, os).length && !minus(os, as).length) return out.push(...bs); if (!minus(bs, os).length && !minus(os, bs).length) return out.push(...as);
+    const ga = minus(as, bs), gb = minus(bs, as); if (!ga.length && !gb.length) return out.push(...as);
+    if (!minus(os, bs).length) return out.push(...as, ...minus(bs, [...os, ...as])); if (!minus(os, as).length) return out.push(...bs, ...minus(as, [...os, ...bs]));   // một bên chỉ thêm dòng
+    out.push(...as, ...gb); clash.push({ a: ga, b: gb });
+  };
+  for (let i = 0; i <= O.length; i++) { if (i < O.length && !(ma.has(i) && mb.has(i))) continue; const ai = i < O.length ? ma.get(i) : A.length, bi = i < O.length ? mb.get(i) : B.length; chunk(O.slice(i0, i), A.slice(a0, ai), B.slice(b0, bi)); if (i < O.length) out.push(A[ai]); i0 = i + 1; a0 = ai + 1; b0 = bi + 1; }
+  return { body: out.join('\n'), clash };
+}
+/** Gộp câu hỏi, tình huống, nguồn, đường nối. Cùng câu hỏi mà hai bên cùng đổi đáp án khác nhau thì giữ thành hai câu riêng, chờ chọn. */
+function mergeMeta(a, c, o) {
+  const Q = s => new Map(s.qa.map(q => [key(q.q), q])), qa = Q(a), qc = Q(c), qo = o && Q(o), add = [], put = new Map(), seen = [];
+  const eq = (x, y) => flat1(x) === flat1(y), dropped = (mine, old) => old && eq(mine.a, old.a);
+  for (const [k, q] of qa) {
+    const r = qc.get(k), b = qo?.get(k); if (!r) { put.set(k, dropped(q, b) ? null : q.a); continue; }
+    if (!r.a || eq(q.a, r.a)) put.set(k, q.a); else if (!q.a || (b && eq(q.a, b.a))) put.set(k, r.a); else { put.set(k, q.a); if (!(b && eq(r.a, b.a))) add.push({ q: isOther(q.q) ? q.q : q.q + OTHER, a: r.a }); }
+  }
+  for (const [k, q] of qc) if (!qa.has(k) && !dropped(q, qo?.get(k))) add.push(q);
+  const F = s => new Map(s.cases.map(x => [key(x.steps[0].fact), x.line])), fa = F(a), fc = F(c), fo = o && F(o), old = new Set(o ? o.meta : []), cs = new Set(c.meta), as = new Set(a.meta), out = [], late = []; let skip = false;
+  for (const l of a.meta) {
+    const m = l.match(/^\s*Hỏi:\s*(.+)/);
+    if (m) { const k = key(m[1]), v = put.get(k); skip = v === null || !eq(v, qa.get(k).a); if (v === null) continue; out.push(l); if (skip) out.push(...(v ? answers(v) : [])); seen.push({ q: m[1], a: v }); continue; }
+    if (/^\s*Đáp:/.test(l)) { if (!skip) out.push(l); continue; }
+    if (isCase(l)) { const k = factOf(l), r = fc.get(k), b = fo?.get(k); if (cs.has(l)) out.push(l); else if (!r) { if (b == null || !eq(b, l)) out.push(l); } else if (b != null && eq(b, l)) out.push(r); else { out.push(l); if (!(b != null && eq(b, r)) && !eq(r, l)) late.push(r); }   /* để cuối, vì mức nhớ của ca đi theo thứ tự */ continue; }
+    if (/^\s*KID:/.test(l) || cs.has(l) || !old.has(l)) out.push(l);
+  }
+  for (const l of c.meta) if (!as.has(l) && !/^\s*(Hỏi|Đáp):/.test(l) && !(a.kid && /^\s*KID:/.test(l)) && !old.has(l) && !(isCase(l) && fa.has(factOf(l))) && !out.includes(l)) out.push(l);
+  out.push(...late);
+  for (const q of add) {
+    const mine = seen.filter(x => plainQ(x.q) === plainQ(q.q)); if (mine.length && (!q.a || mine.some(x => eq(x.a, q.a)))) continue;
+    const n = { q: mine.length && !isOther(q.q) ? q.q + OTHER : q.q, a: q.a }; seen.push(n); out.push('Hỏi: ' + n.q, ...(n.a ? answers(n.a) : []));
   }
   return out;
+}
+/** Những chỗ hai bản còn khác nhau trong một nhánh, đang chờ người học chọn. Tự hết khi một trong hai bản không còn trong ghi chú. */
+export function clashesOf(n) {
+  if (!n.clash && !n.notes.includes('(bản khác)') && !/^\s*Ca:/m.test(n.notes)) return [];
+  const s = splitNotes(n.notes), body = new Set(s.body.split('\n').map(flat1)), out = [];
+  for (const c of n.clash || []) { const a = c.a.filter(l => body.has(flat1(l))), b = c.b.filter(l => body.has(flat1(l))); if ((a.length || !c.a.length) && (b.length || !c.b.length) && (a.length || b.length)) out.push({ f: 'Ghi chú', of: '', a: a.join('\n'), b: b.join('\n') }); }
+  for (const q of s.qa) if (isOther(q.q)) { const m = s.qa.find(x => key(x.q) === plainQ(q.q)); if (m) out.push({ f: 'Đáp', of: m.q, a: m.a, b: q.a }); }
+  const seen = new Map(); for (const x of s.cases) { const k = key(x.steps[0].fact); if (seen.has(k)) out.push({ f: 'Ca', of: x.steps[0].fact, a: seen.get(k), b: x.line }); else seen.set(k, x.line); }
+  return out;
+}
+/** Chọn bản 'a', bản 'b', hoặc 'both' (chỉ với ghi chú) cho một chỗ khác nhau. */
+export function settle(n, c, pick) {
+  const s = splitNotes(n.notes), L = t => t.split('\n').filter(Boolean).map(flat1), A = L(c.a), B = L(c.b); let body = s.body, meta = s.meta;
+  if (c.f === 'Ghi chú') {
+    const lose = new Set(pick === 'both' ? [] : pick === 'a' ? B : A); body = body.split('\n').filter(l => !lose.has(flat1(l))).join('\n');
+    n.clash = (n.clash || []).filter(x => ![...x.a, ...x.b].some(l => A.includes(flat1(l)) || B.includes(flat1(l)))); if (!n.clash.length) delete n.clash;
+  } else if (c.f === 'Đáp') {
+    const out = []; let i = -1, drop = false, gone = false;
+    for (const l of meta) {
+      if (/^\s*Hỏi:\s*\S/.test(l)) {
+        const q = s.qa[++i], main = key(q.q) === key(c.of); drop = !gone && isOther(q.q) && plainQ(q.q) === key(c.of) && q.a === c.b; if (drop) { gone = true; continue; }
+        out.push(l); if (main && pick === 'b') { out.push(...(c.b ? answers(c.b) : [])); drop = true; }
+      } else if (!(drop && /^\s*Đáp:/.test(l))) out.push(l);
+    } meta = out;
+  } else { const at = t => meta.findIndex(l => l.trim() === t.trim()), i = at(c.a), j = meta.findLastIndex(l => l.trim() === c.b.trim()); if (i >= 0 && j >= 0 && i !== j) { meta = [...meta]; if (pick === 'b') meta[i] = meta[j]; meta.splice(j, 1); } }
+  n.notes = joinNotes(body, meta); return n;
 }
 
 /* ---------- Đọc Markdown ---------- */
@@ -230,8 +292,21 @@ function shellOf(root, g, kids) {
   const again = !!owner || hit * 2 >= it.children.length;
   return !root.children.length || again ? { title: it.title, count: it.children.length } : null;
 }
+/** Chia ghi chú thành phần chính và từng đợt "Bổ sung (ngày)", mỗi đợt gồm cả các dòng nối theo sau. */
+const lotOf = l => key(l.match(/^\s*Bổ sung\s*(\([^)]*\)|:)/)?.[0]);
+const lotsOf = t => { const out = []; for (const l of t.split('\n')) { const k = lotOf(l); if (k || !out.length) out.push({ k, l: [] }); out.at(-1).l.push(l); } return out; };
+/** Ghi chú mới có viết lại phần cũ không? Có, khi cùng phần chính hoặc cùng đợt bổ sung mà vừa thiếu dòng cũ vừa có dòng khác. Đợt mới, hoặc chép đủ dòng cũ rồi thêm, chỉ là bổ sung. */
+function rewrites(was, now) {
+  const O = lotsOf(was), N = lotsOf(now), set = x => new Set(x.flatMap(b => b.l).map(flat1)), ho = set(O), hn = set(N), less = (X, k, h) => X.some(b => b.k === k && b.l.some(l => l.trim() && !h.has(flat1(l))));
+  return N.some(b => less(O, b.k, hn) && less(N, b.k, ho));
+}
+/** Bản mới thay bản cũ. Bản mới chỉ có các đợt bổ sung thì chỉ thay đúng đợt đó, giữ phần chính và các đợt khác. */
+function amend(was, now) {
+  const O = lotsOf(was), N = lotsOf(now); if (!N[0].k) return now; const done = new Set(), of = k => N.filter(b => b.k === k);
+  const out = O.flatMap(b => { if (!of(b.k).length) return [b]; if (done.has(b.k)) return []; done.add(b.k); return of(b.k); }); return [...out, ...N.filter(b => !done.has(b.k))].flatMap(b => b.l).join('\n');
+}
 /** Áp nội dung vào BẢN SAO của sơ đồ; giao diện dùng bản sao để xem trước. */
-export function applyCapture(map, parsed, { targetId, policy = 'append', overrides = {}, others = [], unwrap = true } = {}) {
+export function applyCapture(map, parsed, { targetId, policy = 'append', overrides = {}, others = [], unwrap = true, decide = {} } = {}) {
   const next = structuredClone(map), report = [], changes = [], joins = [];
   const idx = index(next.root), kids = new Map();
   for (const { node } of idx.values()) { const k = splitNotes(node.notes).kid; if (k) kids.set(k, node); }
@@ -244,7 +319,7 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
   let shell = null;
   const put = (parent, items, depth, gi, into = null) => {
     for (const it of items) {
-      const inc = splitNotes(it.notes), warn = [], fix = [], mend = policy === 'replace';
+      const inc = splitNotes(it.notes), warn = [], fix = [], clash = [], mend = policy === 'replace';
       let ex = into || parent.children.find(c => key(c.title) === key(it.title));
       const owner = inc.kid && kids.get(inc.kid);
       if (mend && owner && !ex && !into && parent.children.includes(owner)) { fix.push({ f: 'Tên', of: '', old: owner.title, now: it.title }); owner.title = it.title; ex = owner; }
@@ -253,8 +328,13 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
       if (!ex) { ex = newNode(it.title); parent.children.push(ex); }
       const old = splitNotes(ex.notes);
       let body = old.body, note = false, corrected = 0;
-      if (inc.body && inc.body !== old.body) {
+      // Khác bản cũ: không tự quyết. Trả về "clash" để giao diện hỏi; decide giữ lựa chọn cho từng chỗ.
+      const ask = (f, of, was, now) => { const id = [idx.has(ex.id) ? ex.id : 'mới:' + depth + key(ex.title), f, key(of)].join('|'), pick = policy === 'keep' ? 'old' : decide[id]; clash.push({ id, f, of, old: was, now, pick }); return pick; };
+      const part = lotOf(inc.body) && lotOf(inc.body) !== lotOf(old.body);
+      const nb = inc.body && old.body && !added && (!mend || part) && rewrites(old.body, inc.body) ? ask('Ghi chú', '', old.body, amend(old.body, inc.body)) : '';
+      if (inc.body && inc.body !== old.body && nb !== 'old') {
         if (!old.body) { body = inc.body; note = true; }
+        else if (nb === 'new') { body = amend(old.body, inc.body); fix.push({ f: 'Ghi chú', of: '', old: old.body, now: body, asked: true }); }
         else if (policy === 'append') {
           const have = new Set(old.body.split('\n').map(key));
           const extra = inc.body.split('\n').filter(l => !have.has(key(l)));
@@ -265,7 +345,12 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
           else { body = inc.body; fix.push({ f: 'Ghi chú', of: '', old: old.body, now: body }); }
         }
       }
-      let meta = mend ? fixQuiz(old.meta, inc, fix) : [...old.meta]; const urls = new Set(old.sources.map(s => s.url));
+      const take = { qa: inc.qa, cases: inc.cases };
+      if (!mend) {
+        take.qa = inc.qa.filter(q => { const o = q.a && old.qa.find(x => key(x.q) === key(q.q)); return o && o.a && flat1(o.a) !== flat1(q.a) && ask('Đáp', o.q, o.a, q.a) === 'new'; });
+        take.cases = inc.cases.filter(x => { const o = old.cases.find(y => key(y.steps[0].fact) === key(x.steps[0].fact)); return o && flat1(o.line) !== flat1(x.line) && ask('Ca', x.steps[0].fact, o.line, x.line) === 'new'; });
+      }
+      let meta = mend || take.qa.length || take.cases.length ? fixQuiz(old.meta, take, fix) : [...old.meta]; if (!mend) fix.forEach(x => { x.asked = true; }); const urls = new Set(old.sources.map(s => s.url));
       if (inc.kid) {
         if (!old.kid) { meta.unshift('KID: ' + inc.kid); kids.set(inc.kid, ex); }
         else if (old.kid !== inc.kid) warn.push(`Nhánh này đã mang mã ${old.kid}, giữ mã cũ`);
@@ -296,7 +381,7 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
       if (/^\s*Ca:/m.test(it.notes) && !inc.cases.length) warn.push('Tình huống viết sai mẫu, chưa đọc được');
       ex.notes = joinNotes(body, meta);
       const kind = added ? 'new' : note || links ? 'update' : 'same';
-      report.push({ id: ex.id, title: ex.title, depth, kind, note, corrected, fix, links, warn, group: gi });
+      report.push({ id: ex.id, title: ex.title, depth, kind: kind === 'same' && clash.length && policy !== 'keep' ? 'update' : kind, note, corrected, fix, clash, links, warn, group: gi });
       if (kind !== 'same') changes.push({ nodeId: ex.id, title: ex.title, added, note, corrected, links });
       for (const j of inc.joins) joins.push({ node: ex, j, row: report.at(-1) });
       put(ex, it.children, depth + 1, gi);
@@ -323,7 +408,8 @@ export function applyCapture(map, parsed, { targetId, policy = 'append', overrid
     (node.links ||= []).push({ id: uid(), to: t.id, ...(mapId && { map: mapId }), text: j.text.slice(0, 80) }); row.links++;
     const c = changes.find(x => x.nodeId === node.id); if (c) c.links++; else { row.kind = 'update'; changes.push({ nodeId: node.id, title: node.title, added: false, note: false, corrected: 0, links: 1 }); }
   }
-  return { next, report, changes, groups, missing, shell };
+  const open = report.flatMap(r => r.clash).filter(c => !c.pick);
+  return { next, report, changes, groups, missing, shell, open };
 }
 export function hashText(s) {
   let a = 0x811c9dc5, b = 0x1000193;
@@ -393,7 +479,7 @@ export function mergeMaps(base, local, remote) {
   const flat = m => { const o = new Map(); if (m) walk(m.root, (n, p) => o.set(n.id, { n, p: p?.id ?? null, order: n.children.map(c => c.id) })); return o; };
   const B = flat(base), L = flat(local), R = flat(remote), out = new Map(), notes = [];
   const lr = local.root.id;
-  const touched = (X, id) => { const x = X.get(id), b = B.get(id); return !b || x.p !== b.p || ['title', 'notes', 'color', 'attachments', 'icons', 'task', 'links'].some(f => !same(x.n[f], b.n[f])); };
+  const touched = (X, id) => { const x = X.get(id), b = B.get(id); return !b || x.p !== b.p || ['title', 'notes', 'color', 'attachments', 'icons', 'task', 'links', 'clash'].some(f => !same(x.n[f], b.n[f])); };
   const liveUnder = (X, Y, id) => touched(X, id) || X.get(id).order.some(c => (!Y.has(c) || touched(X, c)) && liveUnder(X, Y, c));
   for (const id of new Set([...L.keys(), ...R.keys()])) {
     const l = L.get(id), r = R.get(id), b = B.get(id);
@@ -408,11 +494,14 @@ export function mergeMaps(base, local, remote) {
     const [title, ct] = pick('title', l.n.title, r.n.title, b?.n.title); n.title = title;
     if (ct) notes.push({ id, title, why: `Tên khác nhau, bản kia là "${r.n.title}"` });
     const [nt, cn] = pick('notes', l.n.notes, r.n.notes, b?.n.notes); n.notes = nt;
+    let more = [];
     if (cn) {
-      const a = splitNotes(l.n.notes), c = splitNotes(r.n.notes), have = new Set(a.body.split('\n').map(key));
-      n.notes = joinNotes([a.body, ...c.body.split('\n').filter(x => !have.has(key(x)))].filter(Boolean).join('\n'), mergeMeta(a, c));
+      const a = splitNotes(l.n.notes), c = splitNotes(r.n.notes), o = b ? splitNotes(b.n.notes) : null, m = mergeBody(a.body, c.body, o && o.body);
+      n.notes = joinNotes(m.body, mergeMeta(a, c, o)); more = m.clash;
       notes.push({ id, title, why: 'Ghi chú sửa ở cả hai nơi: đã ghép cả hai' });
     }
+    const cl = [...(pick('clash', l.n.clash, r.n.clash, b?.n.clash)[0] || []), ...more].filter((x, i, z) => z.findIndex(y => same(y, x)) === i); if (cl.length) n.clash = structuredClone(cl); else delete n.clash;
+    if (clashesOf(n).length) { if (cn) notes.at(-1).why = 'Hai máy ghi khác nhau: cần chọn một bản'; } else delete n.clash;
     n.color = pick('color', l.n.color, r.n.color, b?.n.color)[0];
     const bi = b?.n.icons || [], li0 = l.n.icons || [], ri0 = r.n.icons || [], ic = ST.tidy([...li0.filter(i => ri0.includes(i) || !bi.includes(i)), ...ri0.filter(i => !li0.includes(i) && !bi.includes(i))]);
     if (ic.length) n.icons = ic; else delete n.icons;
@@ -452,7 +541,7 @@ export function mergeMaps(base, local, remote) {
 }
 /** So nội dung, bỏ qua trạng thái thu/mở. */
 export function sameContent(a, b) {
-  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, n.icons || [], n.task ?? null, (n.links || []).map(l => [l.id, l.to, l.map ?? null, l.text]), (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : []), ...(x.masks?.length ? [x.masks] : [])])])); return JSON.stringify(r); };
+  const s = m => { const r = []; walk(m.root, (n, p) => r.push([n.id, p?.id, n.title, n.notes, n.color ?? null, n.icons || [], n.task ?? null, (n.links || []).map(l => [l.id, l.to, l.map ?? null, l.text]), (n.attachments || []).map(x => [x.id, x.name, x.url, !!x.showOnMap, x.driveFile ?? null, ...(x.video ? [1] : []), ...(x.masks?.length ? [x.masks] : [])]), ...(n.clash?.length ? [n.clash] : [])])); return JSON.stringify(r); };
   return s(a) === s(b);
 }
 
